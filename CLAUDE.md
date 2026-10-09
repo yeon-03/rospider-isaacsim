@@ -13,13 +13,13 @@
 - GPU: RTX 4060 Laptop 8GB, 드라이버 580.178.04 (595에서 내림, 이유는 아래)
 - ROS2 Humble (/opt/ros/humble), 워크스페이스 ~/ros2_ws (튜토리얼 simulations 패키지 빌드 완료)
 - ROS는 .bashrc에 넣지 않음. Isaac Sim 터미널에서는 ROS를 source하지 말 것 (시스템 ROS는 Python 3.10, Isaac Sim 5.1은 3.11이라 충돌).
-- 팀 표준(환경 통일): ROS2 Humble / Isaac Sim 5.1 / Isaac Lab 2.3.1 / PyTorch 2.7.0 (cu128) / CUDA 12.8 / Python 3.11. 앞으로 작업은 이 환경에서 할 것.
-- ~/rospider/env_isaacsim51: Python 3.11 (uv venv), isaacsim[all,extscache]==5.1.0 + torch 2.7.0 / torchvision 0.22.0 (cu128). 실행: source env_isaacsim51/bin/activate && isaacsim
+- 팀 표준(환경 통일): ROS2 Humble / Isaac Sim 5.1 / Isaac Lab 2.3.x / PyTorch 2.7.0 / CUDA 12.8 / Python 3.11. 앞으로 작업은 이 환경에서 할 것.
+- ~/rospider/env_isaacsim51: env_isaacsim51 (Python 3.11, isaacsim 5.1.0, torch 2.7.0+cu128, numpy 1.26.0) 생성 완료, rospider_wasd.py 걷기와 그리퍼 고정 확인. 실행: source env_isaacsim51/bin/activate && isaacsim
   (2026-10-07 설치 완료. torch 2.7.0+cu128, CUDA 12.8, RTX 4060 인식 확인)
   드라이버는 580 계열을 유지할 것. 595.91.07에서는 5.1이 시작 직후 librtx.scenedb.plugin.so에서 Segmentation fault (2번 재현, NVIDIA 포럼에도 보고됨). 2026-10-07에 `sudo apt install nvidia-driver-580`으로 580.178.04로 내린 뒤 headless 실행(물리 스텝 + 렌더) 정상 확인. 드라이버를 595 이상으로 올리지 말 것.
   headless 실행 때는 OMNI_KIT_ACCEPT_EULA=YES 필요 (사용자가 동의함).
   주의: uv에서 `uv pip install -U torch...`는 의존성까지 전부 올려서 numpy 2.x 등으로 바뀌고 Isaac Sim 고정 버전과 충돌함. 다시 깔 때는 -U를 빼거나, 설치 후 `uv pip check`로 확인하고 numpy==1.26.0 pillow==11.3.0 markupsafe==2.1.3 filelock==3.13.1 fsspec==2024.6.1 networkx==3.3 sympy==1.13.3 typing-extensions==4.12.2로 되돌릴 것.
-- ~/rospider/IsaacLab: Isaac Lab v2.3.1 태그 clone, env_isaacsim51에 설치됨 (isaaclab 0.48.0, assets, tasks, rl, mimic + rsl-rl, skrl, rl-games, sb3, robomimic). isaaclab / isaaclab.sim / sensors / controllers import까지 확인. 예제 환경 실행은 아직 안 됨.
+- ~/rospider/IsaacLab: Isaac Lab v2.3.1 태그 clone. env_isaacsim51에는 Isaac Lab 미설치 (IsaacLab/ 소스 폴더만 있음). 설치는 W3 이후.
   주의: 그냥 ./isaaclab.sh --install 하면 (1) flatdict 빌드 실패로 isaaclab 본체가 빠지고 (2) RL 프레임워크 단계에서 torch를 최신(2.14)으로 올리려 함.
   해결: PIP_CONSTRAINT로 torch==2.7.0 torchvision==0.22.0 numpy==1.26.0 pillow==11.3.0 고정하고 실행, 이후 `pip install flatdict==4.0.1 --no-build-isolation` (setuptools<81 필요) → `pip install -e IsaacLab/source/isaaclab`.
   남은 버전 경고(uv pip check): click/psutil/idna는 Isaac Sim 고정 버전에 맞춰 둬서 huggingface-hub, wandb, ipython, httpx2가 더 높은 버전을 요구한다고 나옴. starlette도 fastapi와 안 맞음. 실제 문제가 되는지는 미확인.
@@ -42,9 +42,9 @@
 ## 실제 로봇 하드웨어 (Hiwonder ROSpider, 2026-10-07 제품 페이지/공식 위키 확인)
 - 제품: https://www.hiwonder.com/products/rospider / 문서: https://docs.hiwonder.com/projects/ROSpider/en/jetson-orin-nano-version/
 - 실물 OS: Ubuntu 22.04 + ROS2 Humble. 다리 18DOF, 팔 6DOF(팔 5 + 그리퍼), 버스 서보(HX-12H, HTS-20H, HX-35H), LiDAR STL-19P D500, 무게 3.2kg.
-- 뎁스 카메라: Aurora930 Pro (구조광). RGB/Depth 640x400, 5~15fps, FOV H71° x V46°, 동작 거리 30~300cm, 정확도 8mm@1m, baseline 40mm.
-  사양 출처: https://wiki.hiwonder.com/projects/Aurora930-Pro/en/latest/docs/1.Introduction_to_Depth_Camera.html
-- 주의: depth는 30cm 미만에서 안 나옴. 손목 카메라라 용접 중(근접)에는 depth가 비는 구간이 생길 수 있음. 시뮬 카메라도 이 사양(해상도, FOV, 0.3~3m)에 맞출 것.
+- 뎁스 카메라: Aurora930 Pro (구조광). Aurora930 Pro 사양표 기준 RGB/Depth 640x400, 화각 가로 74°, 세로 약 50.4°, 측정 거리 15~300cm, 12fps, 정확도 8mm@1m, baseline 40mm.
+  메모: Hiwonder 위키 값은 H71° x V46°, 30~300cm, 5~15fps로 다름 (https://wiki.hiwonder.com/projects/Aurora930-Pro/en/latest/docs/1.Introduction_to_Depth_Camera.html).
+- 주의: depth는 15cm 미만에서 안 나옴. 손목 카메라라 용접 중(근접)에는 depth가 비는 구간이 생길 수 있음. 시뮬 카메라도 이 사양(해상도, FOV, 0.15~3m)에 맞출 것.
 - 공식 문서에는 MoveIt/Gazebo 시뮬만 있고 Isaac Sim, 텔레오퍼레이션, 모방학습/VLA 항목은 없음.
 
 ## 이전에 확인된 것 (Windows, Isaac Sim 5.1)
@@ -59,8 +59,8 @@
   (USD 경로를 인자로 받음. 코드 안 기본 경로는 C:\ 라서 인자로 넘길 것)
 - 시작은 `from isaacsim import SimulationApp`. WASD 조종, 격자 바닥(USE_ENV, 인터넷 필요), 카메라 추적, 계단과 경사로 옵션 포함.
 - 튜닝 값(스크립트 위쪽): GAIT_HZ=1.2, COXA_AMP=0.35, FEMUR_LIFT, TIBIA_LIFT, SMOOTH, KP=1.0 / KD=0.02 / MAX_TORQUE=2.0 (드라이브 단위는 degree 기준). 계단은 STAIR_H, 경사는 RAMP_DEG.
-- 사용하는 USD는 Moveable Base + Ignore Mimic으로 import한 것. 걷기에는 이 파일(rospider_urdf_ready/rospider/rospider.usd)을 쓰고, 용접 장면(GUI에서 직접 import한 rospider/rospider.usda)과는 별개임.
-- 5.1(Windows)에서 검증한 코드. Ubuntu에서는 6.0(env_isaaclab)으로 수정 없이 조종 단계까지 에러 없이 올라오는 것만 확인함(실제 보행은 화면 확인 필요). Ubuntu 5.1에서는 아직 안 돌려 봄. 에러 나면 해당 줄만 최소 수정하고 원본은 보존할 것.
+- 걷기 USD에는 그리퍼 관절 5개에 mimic이 남아 있고, rospider_wasd.py가 실행 때 제거한 뒤 그리퍼 6개를 fixed joint로 고정함 (걷기 중 떨림 없음 확인). 걷기에는 이 파일(rospider_urdf_ready/rospider/rospider.usd)을 쓰고, 용접 장면(GUI에서 직접 import한 rospider/rospider.usda)과는 별개임.
+- 5.1(Windows)에서 검증한 코드. Ubuntu 22.04 + env_isaacsim51(5.1)에서 rospider_wasd.py로 W/A/S/D 걷기 확인함 (2026-10-09). 6.0(env_isaaclab)은 임시 환경이라 팀 표준이 아님. 에러 나면 해당 줄만 최소 수정하고 원본은 보존할 것.
 - 이 스크립트의 걷는 로직(좌우 coxa 부호 반대, tripod 걸음)은 건드리지 말 것.
 
 ## 5.1 작업물 (2026-10-07, Ubuntu + Isaac Sim 5.1 headless에서 검증)
@@ -70,11 +70,11 @@
 - 질량 0 링크 문제: URDF에서 질량이 없는 프레임 링크(base_footprint, depth_cam_frame, end_effector_link, lidar_frame)는 PhysX가 1kg씩으로 채움.
   팔 끝에 2kg이 붙어서 팔이 처지고(-45° 목표가 -115°), 목표를 한 번에 주면 로봇이 뒤집혔음. import 스크립트에서 1e-4kg으로 고정해 해결.
   Windows에서 만든 rospider_urdf_ready/rospider/rospider.usd에도 같은 문제가 있는지는 확인 안 함.
-- scripts/camera_test.py: /World/rospider/depth_cam_frame/depth_camera 에 Aurora930 Pro 사양(640x400, HFOV 71°) 카메라 부착, RGB + depth(distance_to_image_plane, m) 저장 → out/camera_test/.
+- scripts/camera_test.py: /World/rospider/depth_cam_frame/depth_camera 에 Aurora930 Pro 사양(640x400, HFOV 71°) 카메라 부착, RGB + depth(distance_to_image_plane, m) 저장 → out/camera_test/. (camera_test.py가 쓴 위키 값. 현재 기준은 데이터시트 74°x51°)
   depth_cam_frame은 ROS 광학 프레임(+Z 전방)이 맞음. USD 카메라는 X축 180° 회전으로 붙임. 저장된 이미지로 방향(위아래, 좌우) 확인함. 그리퍼 끝이 화면 아래쪽에 보임.
-  HFOV를 71°로 맞추면 정사각 픽셀 기준 VFOV는 약 48° (사양표는 46°).
+  HFOV 74°에서 정사각 픽셀 기준 VFOV는 약 50.4° (사양표는 51°).
 - 팔: joint2~4는 축이 -y라서 음수 각도가 앞으로 숙이는 방향. 0이면 팔이 수직. 어깨(joint2) 높이 약 0.26m, 어깨에서 end_effector_link까지 최대 약 0.29m.
-  카메라에서 end_effector_link까지 약 8cm라 용접 중에는 용접 지점이 depth 최소 거리(30cm) 안쪽에 들어옴.
+  카메라에서 end_effector_link까지 약 8cm라 용접 중에는 용접 지점이 depth 최소 거리(15cm) 안쪽에 들어옴.
 - 팔 관절 게인은 임시로 다리와 같은 값(KP 1.0, KD 0.02, MAX_TORQUE 2.0)을 씀. 실물 팔 서보 기준 값은 미확인.
 - 팔 목표는 천천히 올릴 것(테스트에서는 3초 램프).
 - URDF 질량 합은 1.66kg, 실물은 3.2kg. 차이 원인 미확인.

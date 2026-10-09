@@ -4,3 +4,7 @@ IsaacLab/
 out/
 usd51/
 __pycache__/
+meshes/
+/rospider/
+rospider_urdf_ready/*
+!rospider_urdf_ready/rospider_wasd.py
