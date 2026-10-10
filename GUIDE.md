@@ -144,7 +144,7 @@ isaacsim
 
 ### 걷기 (확인함)
 
-준비물: 팀에서 공유받은 `rospider_urdf_ready` 폴더 (걷기 스크립트 `rospider_wasd.py`와 로봇 USD가 들어 있음). `~/rospider/` 아래에 둔다. git에는 올라가 있지 않다.
+준비물: 걷기 스크립트 `rospider_urdf_ready/rospider_wasd.py`는 레포에 있다. 로봇 USD 폴더 `rospider_urdf_ready/rospider/`는 용량 때문에 git에 없으니 팀에서 공유받아 같은 위치에 둔다.
 
 ```bash
 cd ~/rospider
@@ -185,7 +185,7 @@ OMNI_KIT_ACCEPT_EULA=YES python scripts/capture_rgbd.py     # 기본 입력: usd
 - 다른 USD를 쓰려면 `capture_rgbd.py` 뒤에 경로를 인자로 준다.
 - 카메라 설정값: Aurora930 Pro 사양표 기준(해상도 640x400, 화각 74°x51°, 측정 거리 15~300cm, 12fps). `depth_vis.png`는 0.15~3 m 범위만 표시하고, `depth_mm.png`는 원본 그대로다.
 
-아직 없는 것: 용접봉(weld_stick / weld_tip) **(미확인)**, ㄴ자 판 + 용접선 스크립트 **(미확인)**.
+용접봉(weld_stick / weld_tip)과 ㄴ자 판 + 용접선은 `scripts/weld_scene.py`가 실행 중에 만든다. 스크립트 목록과 현재 상태는 [README.md](README.md) 참고.
 
 ## 8. 문제 해결
 
