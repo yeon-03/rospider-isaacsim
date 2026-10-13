@@ -14,26 +14,28 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-OUT = os.path.join(ROOT, "out", "auto_weld")
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--heights", type=float, nargs="+", default=[0.05, 0.15, 0.25])
 parser.add_argument("--runs", type=int, default=10)
 parser.add_argument("--start-dist", type=float, default=1.0)
 parser.add_argument("--summary", default="batch_summary")
+parser.add_argument("--out", default=os.path.join(ROOT, "out", "auto_weld"), help="결과 폴더 (auto_weld.py의 --out으로도 넘김)")
 parser.add_argument("--extra", nargs=argparse.REMAINDER, default=[], help="auto_weld.py에 그대로 넘길 옵션")
 args = parser.parse_args()
 notilt = "--no-tilt-pref" in args.extra
+track = "--track" in args.extra
+OUT = os.path.abspath(args.out)
 
 runs = []
 for z in args.heights:
     for seed in range(args.runs):
-        tag = f"z{z * 100:.0f}_d{args.start_dist * 100:.0f}_s{seed}" + ("_notilt" if notilt else "")
+        tag = f"z{z * 100:.0f}_d{args.start_dist * 100:.0f}_s{seed}" + ("_notilt" if notilt else "") + ("_track" if track else "")
         path = os.path.join(OUT, tag + ".json")
         if os.path.isfile(path):
             os.remove(path)
         cmd = [sys.executable, os.path.join(ROOT, "scripts", "auto_weld.py"), "--headless", "--seam-z", str(z),
-               "--start-dist", str(args.start_dist), "--seed", str(seed)] + args.extra
+               "--start-dist", str(args.start_dist), "--seed", str(seed), "--out", OUT] + args.extra
         try:
             subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=600, env={**os.environ, "OMNI_KIT_ACCEPT_EULA": "YES"})
         except subprocess.TimeoutExpired:
@@ -43,10 +45,12 @@ for z in args.heights:
         runs.append(r)
         w = r.get("weld", {})
         failed = next((s["stage"] for s in r.get("stages", []) if not s["success"]), "결과 파일 없음" if r.get("crashed") else "-")
+        tr = r.get("track")
         print(f"RUN {tag:<22} {'성공' if r['success'] else '실패'} | 실패 단계 {failed:<8} | 용접 구간 {w.get('reach_cm', ['-', '-'])} | "
               f"팁 평균/최대 {w.get('err_mean_mm', float('nan')):.1f} / {w.get('err_max_mm', float('nan')):.1f}mm | "
               f"걷기 오차 {((r.get('walk', {}).get('goal_xy', [0, 0])[0] - r.get('walk', {}).get('final_xy', [0, 0])[0]) ** 2 + (r.get('walk', {}).get('goal_xy', [0, 0])[1] - r.get('walk', {}).get('final_xy', [0, 0])[1]) ** 2) ** 0.5 * 100:.1f}cm | "
-              f"판 접촉 다리 {json.dumps(r.get('contacts', {}).get('legs', {}), ensure_ascii=False)} 팔 {json.dumps(r.get('contacts', {}).get('arm', {}), ensure_ascii=False)}", flush=True)
+              f"판 접촉 다리 {json.dumps(r.get('contacts', {}).get('legs', {}), ensure_ascii=False)} 팔 {json.dumps(r.get('contacts', {}).get('arm', {}), ensure_ascii=False)}"
+              + (f" | 다시 찾기 {len(tr)}번 (갱신 {sum(t['updated'] for t in tr)})" if tr is not None else ""), flush=True)
 
 print(f"\nSUM {'높이(cm)':>7} | {'성공':>7} | {'용접까지 간 실행':>10} | {'팁 평균(mm)':>10} | {'팁 최대(mm): 실행 중 가장 큰 값':>22} | {'5mm 넘은 실행':>10} | {'끝까지 간 실행':>9}")
 for z in args.heights:

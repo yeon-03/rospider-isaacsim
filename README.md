@@ -22,6 +22,8 @@ Hiwonder RoSpider(6족 + 팔)가 걸어가서 용접선을 찾고 팔로 따라�
 
 `auto_weld.py`와 `verify_depth_seam.py`는 `out/poses.json`의 자세를 읽는다. 먼저 `pose_teach.py`로 만든다.
 
+`auto_weld.py --track`: 걷는 동안 팔을 세우지 않고 카메라가 용접선을 보게 두고, 4걸음마다 멈춰서 다시 찾아 목표를 고친다. 못 찾거나 카메라~선이 0.5m 안쪽이면 마지막 좌표를 쓴다 (로그 `AUTO track`, json의 `track`). 배치는 `python scripts/auto_weld_batch.py --heights 0.15 --out out/auto_weld_track --extra --track`.
+
 ## 지금 되는 것
 
 - 걷기 (W/A/S/D), 계단과 경사로 오르기

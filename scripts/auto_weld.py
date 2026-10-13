@@ -3,6 +3,8 @@
 흐름:
   1. 탐색: poses.json의 '탐색' 자세에서 한 프레임. detect_seam()으로 용접선 픽셀을 찾고 depth로 양 끝점(월드)을 구함
   2. 접근: 용접선 중점 앞, 어깨~선 수평 거리 STANDOFF 자리까지 P제어로 걸어감. 도착하면 팔을 접근 자세(시작점 위 HOVER)로
+     --track: 걷는 동안 팔을 세우지 않고 카메라가 용접선을 보게 두고, TRACK_EVERY_STEPS 걸음마다 멈춰서 다시 찾아 목표를 고침.
+     못 찾거나 카메라~선이 TRACK_MIN_DIST 안쪽이면 마지막 좌표를 그대로 씀 (로그와 json의 "track"에 남음)
   3. 재측정: 접근 자세에서 한 번 더 찾음. depth가 안 나오면 1번 좌표를 그대로 씀
   4. 용접: IK로 용접봉 끝을 시작점 → 끝점으로 일정한 속도로 이동. 스텝마다 팁~실제 용접선 거리 기록
 
@@ -15,6 +17,7 @@ IK는 check_ik_reach.py의 격자 자세가 6mm쯤 어긋나서, 여러 시작 �
     source env_isaacsim51/bin/activate
     python scripts/auto_weld.py                                    # 창으로 보기
     OMNI_KIT_ACCEPT_EULA=YES python scripts/auto_weld.py --headless --seam-z 0.15 --start-dist 1.0 --save
+    OMNI_KIT_ACCEPT_EULA=YES python scripts/auto_weld.py --headless --track --seed 0
 """
 import argparse
 import csv
@@ -45,11 +48,12 @@ parser.add_argument("--seed", type=int, help="시작 위치와 방향에 랜덤 
 parser.add_argument("--rand-xy", type=float, default=0.05, help="--seed를 줬을 때 시작 위치 오프셋 범위 ±m")
 parser.add_argument("--rand-yaw", type=float, default=5.0, help="--seed를 줬을 때 시작 방향 오프셋 범위 ±도")
 parser.add_argument("--no-tilt-pref", action="store_true", help="IK에서 기울기를 55° 쪽으로 미는 것을 끔 (비교용)")
+parser.add_argument("--track", action="store_true", help="걷는 동안 카메라로 용접선을 보면서 몇 걸음마다 다시 찾아 목표를 갱신")
 parser.add_argument("--save", action="store_true", help="단계별 손목 카메라 프레임과 전체 화면을 저장")
 parser.add_argument("--out", default=os.path.join(ROOT, "out", "auto_weld"))
 args = parser.parse_args()
 USD = os.path.abspath(args.usd)
-TAG = f"z{args.seam_z * 100:.0f}_d{args.start_dist * 100:.0f}" + (f"_s{args.seed}" if args.seed is not None else "") + ("_notilt" if args.no_tilt_pref else "")
+TAG = f"z{args.seam_z * 100:.0f}_d{args.start_dist * 100:.0f}" + (f"_s{args.seed}" if args.seed is not None else "") + ("_notilt" if args.no_tilt_pref else "") + ("_track" if args.track else "")
 if args.gui and args.headless:
     parser.error("--gui와 --headless는 같이 못 씀")
 
@@ -67,6 +71,11 @@ IK_TOL = 0.001          # IK 수렴 판정 (m)
 TILT_PREF_DEG = 55.0    # 용접봉 기울기(수직 아래에서 벗어난 각도)를 될 수 있으면 이 근처로. 눕힐수록 그리퍼가 바닥판에 닿음
 PITCH_PREF = -math.radians(180.0 - TILT_PREF_DEG)   # joint2+3+4 합 (음수가 앞으로 숙임)
 SUCCESS_MAX_MM = 5.0    # 성공 기준: 팁 최대 오차
+# --track
+TRACK_EVERY_STEPS = 4   # 이만큼 걸을 때마다 다시 찾음 (한 걸음 = 걸음 주기의 절반)
+TRACK_MIN_DIST = 0.5    # 카메라~용접선이 이보다 가까우면 다시 찾지 않고 마지막 좌표를 씀 (m)
+TRACK_SETTLE = 0.3      # 다시 찾기 전에 멈춰서 기다리는 시간 (s)
+TRACK_TIP_CLEAR = 0.05  # 걷는 동안 용접봉 끝을 용접선 높이보다 이만큼은 위에 둠 (m). 가까이서 숙이면 바닥판에 닿음
 
 # 손목 카메라: Aurora930 Pro 사양표 기준 (capture_rgbd.py와 같은 값)
 CAM_W, CAM_H = 640, 400
@@ -85,6 +94,7 @@ LEGS = pose_teach.LEGS
 LEG_NAMES = [f"{seg}_{leg}_joint" for leg in LEGS for seg in ("coxa", "femur", "tibla")]
 SEARCH_POSE_DEG = [0.0, 0.0, -100.0, 0.0]   # poses.json에 '탐색'이 없을 때
 WALK_POSE_DEG = [0.0, 0.0, 0.0, 0.0]        # 걸을 때 팔 자세 (수직으로 세움. 뻗은 채 다가가면 벽에 부딪힘)
+TRACK_J23_DEG = (45.0, -115.0)              # --track: 걸을 때 joint2, joint3. 어깨를 뒤로 젖혀서 팔 끝이 덜 나오게. joint1, joint4는 선을 겨눔
 IK_SEEDS_DEG = [[0, -60, -60, -30], [0, -90, -45, 0], [0, -30, -100, 20], [0, -110, -10, -10], [0, -45, -90, 45], [0, -100, -60, 30]]
 
 pose_src = "SEARCH_POSE_DEG"
@@ -205,6 +215,20 @@ def ik_fresh(target):
             if best is None or wz > best[2]:
                 best = (q, err, wz)
     return (best[0], best[1]) if best else (None, None)
+
+
+def look_arm(target):
+    """--track: 카메라가 target(몸 기준)을 보는 팔 자세(rad). joint2, 3은 TRACK_J23_DEG로 두고 joint1(좌우), joint4(위아래)로 겨눈다"""
+    j2, j3 = math.radians(TRACK_J23_DEG[0]), math.radians(TRACK_J23_DEG[1])
+    d = SHOULDER_X + math.hypot(target[0] - SHOULDER_X, target[1])   # joint1을 0으로 놓고 본 앞쪽 거리
+    j4 = 0.0
+    for _ in range(4):
+        pc, Rc, _ = fk(cam_chain, [0.0, j2, j3, j4])
+        want = math.atan2(pc[2] - target[2], d - pc[0])              # 아래로 숙여야 하는 각
+        j4 = float(np.clip(j4 - (want - math.atan2(-Rc[2, 2], Rc[0, 2])), Q_LO[3], Q_HI[3]))
+    while j4 < 0.0 and tip_fk([0.0, j2, j3, j4])[2] < target[2] + TRACK_TIP_CLEAR:   # 용접봉 끝이 너무 내려가면 덜 숙임
+        j4 += math.radians(2.0)
+    return np.array([math.atan2(target[1], target[0] - SHOULDER_X), j2, j3, j4])
 
 
 def quat_mat(w, x, y, z):
@@ -503,17 +527,75 @@ print("AUTO 1 탐색 끝:", rows[-1][2], flush=True)
 # ---------------- 2. 접근 ----------------
 stage_now[0] = "2 접근(걷기)"
 t0 = state["t"]
-move_arm(np.radians(WALK_POSE_DEG), hold=0.5)
-pos, _, yaw = body()
-mid = (P0 + P1) / 2.0
-u = (P1 - P0)[:2] / np.linalg.norm((P1 - P0)[:2])
-n = np.array([-u[1], u[0]])
-if (pos[:2] - mid[:2]) @ n < 0:   # 로봇이 있는 쪽
-    n = -n
-goal_xy = mid[:2] + n * (STANDOFF + SHOULDER_X)   # 몸이 용접선을 정면으로 볼 때 base_footprint 자리
-goal_yaw = math.atan2(-n[1], -n[0])
-head_dir = -n   # 용접선을 보는 방향
-pre_xy = goal_xy + n * PRE_DIST
+
+
+def set_goal():
+    """지금 용접선 좌표(P0, P1)로 걸어갈 자리를 정한다"""
+    global mid, n, goal_xy, goal_yaw, head_dir, pre_xy
+    pos, _, _ = body()
+    mid = (P0 + P1) / 2.0
+    u = (P1 - P0)[:2] / np.linalg.norm((P1 - P0)[:2])
+    n = np.array([-u[1], u[0]])
+    if (pos[:2] - mid[:2]) @ n < 0:   # 로봇이 있는 쪽
+        n = -n
+    goal_xy = mid[:2] + n * (STANDOFF + SHOULDER_X)   # 몸이 용접선을 정면으로 볼 때 base_footprint 자리
+    goal_yaw = math.atan2(-n[1], -n[0])
+    head_dir = -n   # 용접선을 보는 방향
+    pre_xy = goal_xy + n * PRE_DIST
+
+
+def look_now():
+    pos, R, _ = body()
+    return look_arm(R.T @ ((P0 + P1) / 2.0 - pos))
+
+
+def cam_to_seam():
+    """카메라에서 지금 용접선 좌표(선분)까지 거리 (m)"""
+    pos, R, _ = body()
+    c = pos + R @ fk(cam_chain, arm_now())[0]
+    t = float(np.clip((c - P0) @ (P1 - P0) / ((P1 - P0) @ (P1 - P0)), 0.0, 1.0))
+    return float(np.linalg.norm(c - (P0 + t * (P1 - P0))))
+
+
+track_log = []   # --track: 다시 찾은 기록
+
+
+def track_update():
+    """--track: 용접선을 다시 찾아 P0, P1과 걸어갈 자리를 고친다. 못 찾거나 너무 가까우면 마지막 좌표를 그대로 둔다"""
+    global P0, P1
+    k = len(track_log) + 1
+    dist = cam_to_seam()
+    rec = {"k": k, "t_s": round(state["t"] - t0, 2), "cam_dist_m": round(dist, 3), "updated": False}
+    track_log.append(rec)
+    if dist < TRACK_MIN_DIST:
+        rec["reason"] = f"{TRACK_MIN_DIST}m 안쪽"
+    else:
+        for _ in range(int(TRACK_SETTLE / DT)):   # 멈춰서 찍음 (걷는 중에는 몸이 흔들려서 좌표가 어긋남)
+            state["arm"] = state["arm"] + np.clip(look_now() - state["arm"], -ARM_STEP, ARM_STEP)
+            tick()
+        m, info = measure_seam(f"2_track_{k}")
+        if m is None:
+            rec["reason"] = f"못 찾음 (빨간 픽셀 {info['pixels']}개, depth 유효 {info['valid']}개)"
+        elif m["cam_dist"] < TRACK_MIN_DIST:
+            rec["reason"] = f"{TRACK_MIN_DIST}m 안쪽"
+            rec["cam_dist_m"] = round(m["cam_dist"], 3)
+        else:
+            N0, N1 = (m["p0"], m["p1"]) if m["p0"][1] <= m["p1"][1] else (m["p1"], m["p0"])
+            if np.linalg.norm(N1 - N0) < 0.9 * np.linalg.norm(P1 - P0):   # 일부만 보였으면 직선만 고치고 양 끝은 전 좌표를 그 직선에 내림
+                dvec = (N1 - N0) / np.linalg.norm(N1 - N0)
+                N0, N1 = N0 + ((P0 - N0) @ dvec) * dvec, N0 + ((P1 - N0) @ dvec) * dvec
+            rec.update({"updated": True, "cam_dist_m": round(m["cam_dist"], 3), "shift_mm": [float(np.linalg.norm(N0 - P0) * 1000), float(np.linalg.norm(N1 - P1) * 1000)],
+                        "end_err_mm": [float(np.linalg.norm(N0 - TRUE_A) * 1000), float(np.linalg.norm(N1 - TRUE_B) * 1000)]})
+            P0, P1 = N0, N1
+            set_goal()
+    print(f"AUTO track {k}: t {rec['t_s']:.1f}s, 카메라~선 {rec['cam_dist_m']:.2f}m, " +
+          (f"갱신 (전 좌표에서 {rec['shift_mm'][0]:.1f} / {rec['shift_mm'][1]:.1f}mm, 양 끝점 오차 {rec['end_err_mm'][0]:.1f} / {rec['end_err_mm'][1]:.1f}mm)" if rec["updated"]
+           else f"마지막 좌표 사용: {rec['reason']}"), flush=True)
+
+
+ARM_STEP = math.radians(ARM_SPEED_DEG) * DT
+move_arm(look_now() if args.track else np.radians(WALK_POSE_DEG), hold=0.5)
+set_goal()
 
 
 def fallen(R):
@@ -522,10 +604,19 @@ def fallen(R):
 
 # 목표 자리에서 왔다 갔다 하지 않게 세 번에 나눠 간다: (A) 목표보다 PRE_DIST 뒤까지 → (B) 제자리에서 방향 맞춤 → (C) 천천히 직진해서 목표에서 멈춤
 arrived, phase_name, tries, creep_bias = False, "A", 0, 0.0
+steps, last_half = 0, int(state["phase"] * 2)
 while state["t"] - t0 < WALK_TIMEOUT:
     pos, R, yaw = body()
     if fallen(R):
         break
+    if args.track:
+        if int(state["phase"] * 2) != last_half:   # 걸음 주기의 절반마다 한 걸음
+            last_half, steps = int(state["phase"] * 2), steps + 1
+        if steps >= TRACK_EVERY_STEPS:
+            steps = 0
+            track_update()
+            continue
+        state["arm"] = state["arm"] + np.clip(look_now() - state["arm"], -ARM_STEP, ARM_STEP)
     if phase_name == "A":
         d = pre_xy - pos[:2]
         dist = float(np.linalg.norm(d))
@@ -566,7 +657,14 @@ for _ in range(90):   # 멈춰서 1.5초
     tick()
 pos, _, yaw = body()
 walk_text = f"목표 {np.round(goal_xy, 3).tolist()}, 도착 {np.round(pos[:2], 3).tolist()} (오차 {np.linalg.norm(goal_xy - pos[:2]) * 100:.1f}cm, 방향 오차 {math.degrees(wrap(goal_yaw - yaw)):.1f}°)"
-result["walk"] = {"goal_xy": goal_xy.tolist(), "final_xy": pos[:2].tolist(), "yaw_err_deg": math.degrees(wrap(goal_yaw - yaw))}
+result["walk"] = {"goal_xy": goal_xy.tolist(), "final_xy": pos[:2].tolist(), "yaw_err_deg": math.degrees(wrap(goal_yaw - yaw)),
+                  "fwd_err_cm": float((goal_xy - pos[:2]) @ head_dir) * 100.0, "lat_err_cm": float((goal_xy - pos[:2]) @ np.array([-head_dir[1], head_dir[0]])) * 100.0,
+                  "stop_checks": tries, "phase": phase_name, "time_s": round(state["t"] - t0, 2)}   # stop_checks: 멈춰서 다시 잰 횟수 (2 이상이면 모자라서 더 간 것)
+if args.track:
+    result["track"] = track_log
+    n_upd = sum(r["updated"] for r in track_log)
+    walk_text += f", 걷는 중 다시 찾기 {len(track_log)}번 (갱신 {n_upd}, 마지막 좌표 사용 {len(track_log) - n_upd})"
+    result["track_end_err_mm"] = [float(np.linalg.norm(P0 - TRUE_A) * 1000), float(np.linalg.norm(P1 - TRUE_B) * 1000)]   # 걷기가 끝났을 때 쓰는 좌표의 양 끝점 오차
 if not arrived:
     rows.append(("2 접근", False, "걷기 실패 (시간 초과 또는 넘어짐). " + walk_text, state["t"] - t0))
     finish()
