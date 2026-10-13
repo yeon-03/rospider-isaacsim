@@ -1,6 +1,7 @@
 """auto_weld.py를 높이별로 여러 번 돌려서 성공률과 팁 오차를 정리 (Isaac Sim 5.1 headless)
 
 실행마다 시작 위치(±5cm)와 방향(±5°)에 랜덤 오프셋을 준다 (seed = 실행 번호).
+실행이 하나 끝날 때마다 <summary>.jsonl에 한 줄씩 이어 쓴다 (중간에 꺼져도 앞의 결과가 남음. batch_start로 어느 배치인지 구분).
 
 실행:
     source env_isaacsim51/bin/activate
@@ -12,6 +13,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -27,6 +29,9 @@ notilt = "--no-tilt-pref" in args.extra
 track = "--track" in args.extra
 OUT = os.path.abspath(args.out)
 
+os.makedirs(OUT, exist_ok=True)
+JSONL = os.path.join(OUT, args.summary + ".jsonl")
+BATCH_START = time.strftime("%Y-%m-%dT%H:%M:%S")
 runs = []
 for z in args.heights:
     for seed in range(args.runs):
@@ -43,6 +48,10 @@ for z in args.heights:
         r = json.load(open(path, encoding="utf-8")) if os.path.isfile(path) else {"success": False, "stages": [], "crashed": True}
         r.update({"tag": tag, "seam_z": z, "seed": seed})
         runs.append(r)
+        with open(JSONL, "a", encoding="utf-8") as f:   # 실행마다 바로 디스크에 씀
+            f.write(json.dumps({"batch_start": BATCH_START, **r}, ensure_ascii=False) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
         w = r.get("weld", {})
         failed = next((s["stage"] for s in r.get("stages", []) if not s["success"]), "결과 파일 없음" if r.get("crashed") else "-")
         tr = r.get("track")
@@ -60,4 +69,4 @@ for z in args.heights:
     mx = max((w["err_max_mm"] for w in ws), default=float("nan"))
     print(f"SUM {z * 100:>9.0f} | {sum(r['success'] for r in rs):>4}/{len(rs):<3} | {len(ws):>14} | {mean:>12.1f} | {mx:>30.1f} | {sum(w['err_max_mm'] > 5.0 for w in ws):>13} | {sum(w['full'] for w in ws):>12}")
 json.dump(runs, open(os.path.join(OUT, args.summary + ".json"), "w", encoding="utf-8"), ensure_ascii=False, indent=2)
-print("SUM 저장:", os.path.join(OUT, args.summary + ".json"))
+print("SUM 저장:", os.path.join(OUT, args.summary + ".json"), "/ 실행별 이어쓰기:", JSONL)
