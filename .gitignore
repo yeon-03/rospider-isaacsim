@@ -8,3 +8,9 @@ meshes/
 /rospider/
 rospider_urdf_ready/*
 !rospider_urdf_ready/rospider_wasd.py
+
+# sensor_fusion (hiwonder-rospider에서 옮겨 옴)
+assets/
+outputs/
+*.py[cod]
+.venv/

@@ -45,3 +45,15 @@ Hiwonder RoSpider(6족 + 팔)가 걸어가서 용접선을 찾고 팔로 따라�
 ## 설치와 걷기 확인
 
 [GUIDE.md](GUIDE.md)
+
+## 센서 융합 (뎁스 + IMU), Docker 환경
+
+[cosmo0511/hiwonder-rospider](https://github.com/cosmo0511/hiwonder-rospider)에서 옮겨 온 부분이다. 위 용접 스크립트와는 따로 돈다.
+
+| 경로 | 내용 |
+|---|---|
+| `tasks/sensor_fusion/` | 걸으면서 뎁스 + IMU로 전방 장애물 판단, WASD 조종. [README](tasks/sensor_fusion/README.md), 작업 메모와 함정 표는 [CLAUDE.md](tasks/sensor_fusion/CLAUDE.md) |
+| `docs/sensor_fusion_manual.md` | 전체 설명 (시나리오, 좌표계, 실행, 결과, 한계) |
+| `docker/isaaclab/` | Isaac Sim 5.1 + Isaac Lab 2.3.1 Docker 환경. 시작은 [QUICKSTART](docker/isaaclab/QUICKSTART.md) |
+
+로봇 에셋은 `bash tasks/sensor_fusion/00_fetch_description.sh`로 받는다 (`assets/`, 커밋 안 함).
