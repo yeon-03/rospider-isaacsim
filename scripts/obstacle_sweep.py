@@ -42,9 +42,9 @@ W = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(W)  # 모듈 맨 위에는 상수/함수 정의만 있어서 Isaac Sim을 띄우지 않음
 
 # ---------------- 테스트 설정 ----------------
-BUMP_HEIGHTS = [0.02, 0.03, 0.04, 0.05, 0.06, 0.07, 0.08]   # m
+BUMP_HEIGHTS = [0.06, 0.08, 0.10, 0.12, 0.14]             # m (1차: 2~8cm 전부 통과)
 BUMP_WIDTH = 0.40                                         # 진행 방향 폭 (m), 원호형 단면
-PIT_DEPTHS = [0.02, 0.03, 0.04, 0.05]                     # m (= 올린 바닥 두께)
+PIT_DEPTHS = [0.05, 0.07, 0.09]                           # m (= 올린 바닥 두께, 1차: 2~5cm 전부 통과)
 PIT_LENGTHS = [0.25, 0.50]                                # 진행 방향 길이 (m). 0.25=걸침, 0.50=완전 진입
 TRIALS = 3                 # 케이스당 반복 횟수 (시작 위치/방향/걸음 위상을 조금씩 랜덤)
 FRICTION = 0.8             # 지형 마찰 (실측 전 임시값)
@@ -60,6 +60,9 @@ BODY_X = (-0.10, 0.0, 0.122)   # 몸통 앞뒤 샘플 위치 (base 기준, m)
 FIX_FRAME_MASS = True      # 질량 없는 프레임 링크(1kg로 채워지는 문제)를 1e-4kg으로 고정
 FRAME_LINKS = ["depth_cam_frame", "end_effector_link", "lidar_frame"]
 SEED = 0
+TARGET_MASS = 3.2          # 실물 무게 (kg, 제품 사양). None이면 URDF 질량 그대로
+MASS_MODE = "scale"        # "scale": 모든 링크를 같은 비율로 키움(무게중심 유지)
+                           # "body": 부족한 무게를 base_link에 전부 더함(배터리/보드가 몸통에 있다고 가정)
 
 
 # ---------------- 지형 ----------------
@@ -123,12 +126,18 @@ def main():
     ap.add_argument("--only", default="", help="한 케이스만: bump:0.06 / pit:0.04:0.25")
     ap.add_argument("--trials", type=int, default=TRIALS)
     ap.add_argument("--out", default=str(REPO / "out" / "obstacle_sweep"))
+    ap.add_argument("--mass", type=float, default=TARGET_MASS, help="목표 총질량 kg (0이면 URDF 그대로)")
+    ap.add_argument("--mass-mode", default=MASS_MODE, choices=["scale", "body"])
+    ap.add_argument("--friction", type=float, default=None, help="지형 마찰 (기본 0.8)")
     args = ap.parse_args()
 
     if not os.path.isfile(args.usd):
         print(f"[중단] USD 파일이 없어: {args.usd}")
         sys.exit(1)
     random.seed(SEED)
+    global FRICTION
+    if args.friction is not None:
+        FRICTION = args.friction
     cases = build_cases(args.only)
 
     from isaacsim import SimulationApp
@@ -272,13 +281,40 @@ def main():
         joints[n].CreateAttribute("physxJoint:maxJointVelocity", Sdf.ValueTypeNames.Float).Set(W.MAX_VEL_DEG)
 
     robot = world.scene.add(SingleArticulation(prim_path=art_root, name="rospider"))
+
+    base_masses = {}
+
+    def apply_mass():
+        """physics view에서 링크 질량을 읽어 목표 총질량으로 맞춤. world.reset() 뒤마다 다시 적용."""
+        if not args.mass:
+            return None
+        view = robot._articulation_view
+        m = np.array(view.get_body_masses()).reshape(-1).astype(np.float64)
+        if "m0" not in base_masses:
+            base_masses["m0"] = m.copy()
+            base_masses["I0"] = np.array(view.get_body_inertias()).reshape(len(m), -1).astype(np.float64)
+            base_masses["names"] = list(view.body_names)
+        m0, I0, names = base_masses["m0"], base_masses["I0"], base_masses["names"]
+        total0 = float(m0.sum())
+        if args.mass_mode == "scale":
+            k = args.mass / total0
+            m_new, I_new = m0 * k, I0 * k
+        else:
+            m_new, I_new = m0.copy(), I0.copy()
+            i = names.index("base_link") if "base_link" in names else 0
+            k = args.mass - total0 + m0[i]
+            I_new[i] = I0[i] * (k / m0[i]) if m0[i] > 0 else I0[i]
+            m_new[i] = k
+        view.set_body_masses(m_new.reshape(1, -1).astype(np.float32))
+        view.set_body_inertias(I_new.reshape(1, len(m_new), -1).astype(np.float32))
+        return total0, float(np.array(view.get_body_masses()).sum())
     print("articulation root:", art_root)
 
     set_camera_view = None
     if args.gui:
         from isaacsim.core.utils.viewports import set_camera_view
 
-    out_dir = Path(args.out)
+    out_dir = Path(args.out) / (f"m{args.mass:g}_{args.mass_mode}_f{FRICTION:g}" if args.mass else f"urdf_f{FRICTION:g}")
     out_dir.mkdir(parents=True, exist_ok=True)
     rows = []
     dt = 1.0 / 60.0   # world.step 1번 = rendering_dt(1/60s), wasd와 같은 기준
@@ -288,6 +324,9 @@ def main():
         build_obstacle(case)
         world.reset()
         world.play()
+        mres = apply_mass()
+        if mres and case is cases[0]:
+            print(f"[알림] 총질량 {mres[0]:.2f}kg -> {mres[1]:.2f}kg ({args.mass_mode})", flush=True)
         dof = list(robot.dof_names)
         leg_idx = np.array([dof.index(n) for n in leg_names])
         base_h = case["h"] if case["type"] == "pit" else 0.0
@@ -359,11 +398,12 @@ def main():
                 "stand_clear_cm": round(stand_clear * 100, 2), "min_body_clear_cm": round(min_clear * 100, 2),
                 "max_roll_deg": round(max_roll, 1), "max_pitch_deg": round(max_pitch, 1),
                 "max_abs_y_cm": round(max_abs_y * 100, 1),
+                "mass_kg": round(mres[1], 2) if mres else "", "friction": FRICTION,
             }
             rows.append(row)
             print(f"[{row['case']} #{t + 1}] {result} {reason} | {elapsed:.1f}s | "
                   f"서있을때 몸통높이 {row['stand_clear_cm']}cm, 최소 간격 {row['min_body_clear_cm']}cm, "
-                  f"최대 pitch {row['max_pitch_deg']}°")
+                  f"최대 pitch {row['max_pitch_deg']}°", flush=True)
             if not app.is_running():
                 break
         if not app.is_running():
