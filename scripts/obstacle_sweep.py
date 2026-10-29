@@ -119,6 +119,26 @@ def quat_rpy(q):
     return roll, pitch, yaw
 
 
+def save_clip(frames, base):
+    """프레임 목록 -> gif(항상), mp4(imageio가 있으면), 대표 사진 3장"""
+    from PIL import Image
+    base.parent.mkdir(parents=True, exist_ok=True)
+    frames = [f for f in frames if f.ndim == 3 and f.mean() > 1.0]   # 첫 몇 장의 검은 화면 제외
+    if not frames:
+        print("[경고] 저장할 프레임이 없어 (전부 검은 화면):", base, flush=True)
+        return
+    small = [Image.fromarray(f).resize((640, 360)) for f in frames]
+    small[0].save(str(base) + ".gif", save_all=True, append_images=small[1:], duration=67, loop=0, optimize=True)
+    for tag, i in (("start", 0), ("mid", len(frames) // 2), ("end", len(frames) - 1)):
+        Image.fromarray(frames[i]).save(f"{base}_{tag}.png")
+    try:
+        import imageio.v2 as imageio
+        imageio.mimwrite(str(base) + ".mp4", frames, fps=15, quality=8, macro_block_size=8)
+    except Exception as e:  # noqa: BLE001
+        print("[알림] mp4는 못 만들어서 gif만 저장 (", type(e).__name__, ")", flush=True)
+    print("[녹화] 저장:", str(base) + ".gif", f"({len(frames)}프레임)", flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("usd", help="걷기용 USD (rospider_urdf_ready/rospider/rospider.usd)")
@@ -129,6 +149,7 @@ def main():
     ap.add_argument("--mass", type=float, default=TARGET_MASS, help="목표 총질량 kg (0이면 URDF 그대로)")
     ap.add_argument("--mass-mode", default=MASS_MODE, choices=["scale", "body"])
     ap.add_argument("--friction", type=float, default=None, help="지형 마찰 (기본 0.8)")
+    ap.add_argument("--record", action="store_true", help="시도마다 영상(gif, 가능하면 mp4)과 사진 저장 (headless에서도 됨)")
     args = ap.parse_args()
 
     if not os.path.isfile(args.usd):
@@ -282,6 +303,16 @@ def main():
 
     robot = world.scene.add(SingleArticulation(prim_path=art_root, name="rospider"))
 
+    rec = {"cam": None, "ok": False, "init": False}
+    if args.record:
+        try:
+            from isaacsim.sensors.camera import Camera
+            UsdGeom.Camera.Define(stage, "/World/rec_cam")
+            rec["cam"] = Camera(prim_path="/World/rec_cam", resolution=(960, 540))
+            rec["ok"] = True
+        except Exception as e:  # noqa: BLE001
+            print("[경고] 녹화 카메라를 못 만들었어. 녹화 없이 진행:", e, flush=True)
+
     base_masses = {}
 
     def apply_mass():
@@ -325,6 +356,15 @@ def main():
         world.reset()
         world.play()
         mres = apply_mass()
+        if rec["ok"] and not rec["init"]:
+            try:
+                rec["cam"].initialize()
+                rec["init"] = True
+                from isaacsim.core.utils.viewports import set_camera_view as _scv
+                rec["view"] = _scv
+            except Exception as e:  # noqa: BLE001
+                print("[경고] 녹화 카메라 초기화 실패. 녹화 없이 진행:", e, flush=True)
+                rec["ok"] = False
         if mres and case is cases[0]:
             print(f"[알림] 총질량 {mres[0]:.2f}kg -> {mres[1]:.2f}kg ({args.mass_mode})", flush=True)
         dof = list(robot.dof_names)
@@ -364,6 +404,7 @@ def main():
             # ---- 직진 ----
             result, reason = "fail", "시간초과(멈춤)"
             min_clear, max_roll, max_pitch, max_abs_y = 9.9, 0.0, 0.0, 0.0
+            frames = []
             elapsed = 0.0
             while elapsed < TIMEOUT_S and app.is_running():
                 step_once(1.0)
@@ -380,6 +421,19 @@ def main():
                     min_clear = min(min_clear, pz + BODY_BOTTOM - terrain_height(case, tx))
                 if set_camera_view is not None:
                     set_camera_view(eye=np.array([px - 0.6, py - 0.9, pz + 0.5]), target=np.array([px, py, pz]))
+                if rec["ok"] and rec["init"]:
+                    nstep = int(round(elapsed / dt))
+                    if nstep % 4 == 0:
+                        try:
+                            rec["view"](eye=np.array([px - 0.35, py - 0.85, pz + 0.30]),
+                                        target=np.array([px + 0.05, py, pz - 0.05]),
+                                        camera_prim_path="/World/rec_cam")
+                            img = rec["cam"].get_rgba()
+                            if img is not None and getattr(img, "size", 0) > 0:
+                                frames.append(np.array(img[:, :, :3], dtype=np.uint8))
+                        except Exception as e:  # noqa: BLE001
+                            print("[경고] 프레임 저장 실패, 녹화 중단:", e, flush=True)
+                            rec["ok"] = False
                 if quat_up_z(ori) < FLIP_UP_Z:
                     reason = "뒤집힘"
                     break
@@ -401,6 +455,8 @@ def main():
                 "mass_kg": round(mres[1], 2) if mres else "", "friction": FRICTION,
             }
             rows.append(row)
+            if frames:
+                save_clip(frames, out_dir / "video" / f"{row['case']}_f{FRICTION:g}_t{t + 1}_{result}")
             print(f"[{row['case']} #{t + 1}] {result} {reason} | {elapsed:.1f}s | "
                   f"서있을때 몸통높이 {row['stand_clear_cm']}cm, 최소 간격 {row['min_body_clear_cm']}cm, "
                   f"최대 pitch {row['max_pitch_deg']}°", flush=True)
