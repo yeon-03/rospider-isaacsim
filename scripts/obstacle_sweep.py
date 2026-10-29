@@ -360,8 +360,6 @@ def main():
             try:
                 rec["cam"].initialize()
                 rec["init"] = True
-                from isaacsim.core.utils.viewports import set_camera_view as _scv
-                rec["view"] = _scv
             except Exception as e:  # noqa: BLE001
                 print("[경고] 녹화 카메라 초기화 실패. 녹화 없이 진행:", e, flush=True)
                 rec["ok"] = False
@@ -425,9 +423,16 @@ def main():
                     nstep = int(round(elapsed / dt))
                     if nstep % 4 == 0:
                         try:
-                            rec["view"](eye=np.array([px - 0.35, py - 0.85, pz + 0.30]),
-                                        target=np.array([px + 0.05, py, pz - 0.05]),
-                                        camera_prim_path="/World/rec_cam")
+                            # 1차 녹화에서 set_camera_view가 Camera 센서 축과 안 맞아 바닥 아래를 찍었음.
+                            # Camera.set_world_pose(camera_axes="world": +X 앞, +Z 위)로 직접 방향을 줌.
+                            eye = np.array([px - 0.45, py - 0.75, pz + 0.45])
+                            tgt = np.array([px + 0.10, py, pz + 0.05])
+                            d = tgt - eye
+                            yaw = math.atan2(d[1], d[0])
+                            pit = math.atan2(-d[2], math.hypot(d[0], d[1]))
+                            cz, sz, cy, sy = math.cos(yaw / 2), math.sin(yaw / 2), math.cos(pit / 2), math.sin(pit / 2)
+                            rec["cam"].set_world_pose(position=eye, orientation=np.array([cz * cy, -sz * sy, cz * sy, sz * cy]),
+                                                      camera_axes="world")
                             img = rec["cam"].get_rgba()
                             if img is not None and getattr(img, "size", 0) > 0:
                                 frames.append(np.array(img[:, :, :3], dtype=np.uint8))
@@ -467,7 +472,8 @@ def main():
 
     # ---- 저장 ----
     if rows:
-        with open(out_dir / "results.csv", "w", newline="", encoding="utf-8") as f:
+        tag = ("_" + args.only.replace(":", "_").replace(".", "")) if args.only else ""
+        with open(out_dir / f"results{tag}.csv", "w", newline="", encoding="utf-8") as f:
             wr = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
             wr.writeheader()
             wr.writerows(rows)
@@ -481,7 +487,7 @@ def main():
                     s["belly"] += 1
             else:
                 s["fails"][r["reason"]] = s["fails"].get(r["reason"], 0) + 1
-        with open(out_dir / "summary.csv", "w", newline="", encoding="utf-8") as f:
+        with open(out_dir / f"summary{tag}.csv", "w", newline="", encoding="utf-8") as f:
             wr = csv.writer(f)
             wr.writerow(["case", "성공률", "통과", "시도", "배닿음의심", "실패유형"])
             print("\n===== 요약 =====")
