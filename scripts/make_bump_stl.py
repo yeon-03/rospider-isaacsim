@@ -259,18 +259,45 @@ def slot_cut(a, kind, x0, x1):
 
 
 def key_vf(a):
-    """나비 키 (틈 key_gap 만큼 줄임, 위쪽 끝 1mm 모따기). 맞닿는 선이 y=0, 중심 x=0."""
+    """나비 키 한 덩어리 (틈 key_gap 만큼 줄임, 들어가는 위쪽 끝 1mm 모따기). 맞닿는 선이 y=0, 중심 x=0."""
     import manifold3d as m3
-    parts = []
-    for sgn in (+1, -1):
-        base = m3.CrossSection([wing(a, 0.0, 0.0, sgn)]).offset(-a.key_gap, m3.JoinType.Miter)
-        top = base.offset(-1.0, m3.JoinType.Miter)
-        pts = [(x, y, 0.0) for poly in base.to_polygons() for x, y in poly]
-        pts += [(x, y, a.key_h - 1.0) for poly in base.to_polygons() for x, y in poly]
-        pts += [(x, y, a.key_h) for poly in top.to_polygons() for x, y in poly]
-        parts.append(m3.Manifold.hull_points(pts))
-    k = parts[0] + parts[1]
-    mm = k.to_mesh()
+    n, t, l = a.key_neck / 2, a.key_tail / 2, a.key_wing
+    bow = [(-t, -l), (t, -l), (n, 0.0), (t, l), (-t, l), (-n, 0.0)]     # 반시계, 꼭짓점 6개
+
+    def inset(poly, d):
+        """각 꼭짓점을 양옆 변의 안쪽 평행선 교점으로 옮김 (꼭짓점 수/순서 유지)."""
+        P = np.array(poly, dtype=float)
+        out = []
+        for i in range(len(P)):
+            p0, p1, p2 = P[i - 1], P[i], P[(i + 1) % len(P)]
+            lines = []
+            for q0, q1 in ((p0, p1), (p1, p2)):
+                e = (q1 - q0) / np.linalg.norm(q1 - q0)
+                nrm = np.array([-e[1], e[0]])                  # 반시계 다각형의 안쪽 법선
+                lines.append((q0 + nrm * d, e))
+            (o1, e1), (o2, e2) = lines
+            s_ = np.linalg.solve(np.array([e1, -e2]).T, o2 - o1)[0]
+            out.append(o1 + e1 * s_)
+        return np.array(out)
+
+    B = inset(bow, a.key_gap)
+    T = inset(B, 1.0)
+    rings = [(B, 0.0), (B, a.key_h - 1.0), (T, a.key_h)]
+    V = np.array([(x, y, z) for R, z in rings for x, y in R])
+    k = len(bow)
+    cap = np.asarray(m3.triangulate([B.tolist()]))           # 다각형 인덱스 0..k-1
+    F = [tuple(c[::-1]) for c in cap]                          # 바닥 (아래쪽)
+    F += [tuple(c + 2 * k) for c in cap]                       # 윗면
+    for r in range(2):                                         # 옆면 띠 2개
+        for i in range(k):
+            j = (i + 1) % k
+            a0, a1, b0, b1 = r * k + i, r * k + j, (r + 1) * k + i, (r + 1) * k + j
+            F += [(a0, a1, b1), (a0, b1, b0)]
+    F = np.array(F)
+    M = m3.Manifold(m3.Mesh(vert_properties=V.astype(np.float32), tri_verts=F.astype(np.uint32)))
+    if M.status() != m3.Error.NoError or len(M.decompose()) != 1 or M.volume() <= 0:
+        raise SystemExit(f"나비 키 메시 오류: {M.status()}")
+    mm = M.to_mesh()
     return np.asarray(mm.vert_properties)[:, :3].astype(np.float64), np.asarray(mm.tri_verts)
 
 
