@@ -87,6 +87,9 @@
   결과: 몸통 1.78 / 다리 가동부 1.05 / 팔+그리퍼+카메라 0.37 kg.
   확인된 것: 서보 단품 무게(판매처 사양), 총 3.2kg(제품 사양). 추정: 팔 서보 배치, 다리 18개가 전부 HX-35H인지(제품 페이지 원문 미확인), 배터리/보드 위치(base_link 무게중심에 둠).
   USD: `python scripts/import_urdf.py --urdf rospider_mass.urdf --out usd51/rospider_mass.usd`. Isaac에서 아직 안 돌려 봄. 무거워졌으니 기존 게인(KP 1.0, MAX_TORQUE 2.0)으로 서는지 확인 필요.
+- 질량 랜덤화: scripts/mass_rand.py (numpy만, Isaac 불필요). 링크별 x0.85~1.15, base_link +(-0.15~+0.30)kg, base 무게중심 x±2/y±1.5/z±1cm, 총합 2.6~3.8kg로 제한.
+  obstacle_sweep.py --mass-rand 로 시도마다 적용. 무게중심 이동(view.set_body_coms)이 5.1에서 되는지는 미확인 (실패하면 경고 찍고 질량만 흔듦).
+  Isaac Lab으로 옮길 때 쓸 EventTerm 설정은 mass_rand.py 맨 위 주석에 있음 (함수 인자 미확인).
 
 ## 현재 진행
 - 5.1 환경 구축, URDF import, 뎁스 카메라 부착까지 완료.

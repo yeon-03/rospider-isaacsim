@@ -14,6 +14,8 @@
     # 한 케이스만 화면으로 보기
     python scripts/obstacle_sweep.py rospider_urdf_ready/rospider/rospider.usd --gui --only bump:0.06
     python scripts/obstacle_sweep.py rospider_urdf_ready/rospider/rospider.usd --gui --only pit:0.04:0.25
+    # 시도마다 질량 랜덤화 (기준 3.2kg에서 링크별 ±15%, base +-, base 무게중심 ±2cm. scripts/mass_rand.py)
+    python scripts/obstacle_sweep.py rospider_urdf_ready/rospider/rospider.usd --mass-rand
 
 결과
     out/obstacle_sweep/results.csv  (시도 1회당 1줄)
@@ -35,6 +37,9 @@ import sys
 from pathlib import Path
 
 import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import mass_rand  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[1]
 _spec = importlib.util.spec_from_file_location("rospider_wasd", REPO / "rospider_urdf_ready" / "rospider_wasd.py")
@@ -148,6 +153,8 @@ def main():
     ap.add_argument("--out", default=str(REPO / "out" / "obstacle_sweep"))
     ap.add_argument("--mass", type=float, default=TARGET_MASS, help="목표 총질량 kg (0이면 URDF 그대로)")
     ap.add_argument("--mass-mode", default=MASS_MODE, choices=["scale", "body"])
+    ap.add_argument("--mass-rand", action="store_true",
+                    help="시도마다 질량 랜덤화 (scripts/mass_rand.py 범위). --mass 적용 뒤 값을 기준으로 흔듦")
     ap.add_argument("--friction", type=float, default=None, help="지형 마찰 (기본 0.8)")
     ap.add_argument("--record", action="store_true", help="시도마다 영상(gif, 가능하면 mp4)과 사진 저장 (headless에서도 됨)")
     args = ap.parse_args()
@@ -317,8 +324,6 @@ def main():
 
     def apply_mass():
         """physics view에서 링크 질량을 읽어 목표 총질량으로 맞춤. world.reset() 뒤마다 다시 적용."""
-        if not args.mass:
-            return None
         view = robot._articulation_view
         m = np.array(view.get_body_masses()).reshape(-1).astype(np.float64)
         if "m0" not in base_masses:
@@ -326,6 +331,9 @@ def main():
             base_masses["I0"] = np.array(view.get_body_inertias()).reshape(len(m), -1).astype(np.float64)
             base_masses["names"] = list(view.body_names)
         m0, I0, names = base_masses["m0"], base_masses["I0"], base_masses["names"]
+        if not args.mass:
+            base_masses["m_nom"], base_masses["I_nom"] = m0, I0
+            return None
         total0 = float(m0.sum())
         if args.mass_mode == "scale":
             k = args.mass / total0
@@ -338,7 +346,36 @@ def main():
             m_new[i] = k
         view.set_body_masses(m_new.reshape(1, -1).astype(np.float32))
         view.set_body_inertias(I_new.reshape(1, len(m_new), -1).astype(np.float32))
+        base_masses["m_nom"], base_masses["I_nom"] = m_new, I_new
         return total0, float(np.array(view.get_body_masses()).sum())
+
+    com_state = {"ok": True, "com0": None}
+
+    def randomize_mass(rng):
+        """시도마다 호출. 기준(m_nom) 대비 질량/관성/base 무게중심을 흔든다."""
+        view = robot._articulation_view
+        names = base_masses["names"]
+        m, I, com, info = mass_rand.sample(base_masses["m_nom"], base_masses["I_nom"], names, rng)
+        view.set_body_masses(m.reshape(1, -1).astype(np.float32))
+        view.set_body_inertias(I.reshape(1, len(m), -1).astype(np.float32))
+        info["com_applied"] = False
+        if com_state["ok"]:
+            # get/set_body_coms가 이 버전 view에 있는지, 런타임에 반영되는지는 미확인. 실패하면 질량만 흔듦
+            try:
+                ib = names.index("base_link") if "base_link" in names else 0
+                pos, ori = view.get_body_coms()
+                pos, ori = np.array(pos, dtype=np.float32), np.array(ori, dtype=np.float32)
+                if com_state["com0"] is None:
+                    com_state["com0"] = pos.copy()
+                pos = com_state["com0"].copy()
+                pos.reshape(-1, len(names), 3)[0, ib] += com.astype(np.float32)
+                view.set_body_coms(positions=pos, orientations=ori)
+                info["com_applied"] = True
+            except Exception as e:  # noqa: BLE001
+                print("[경고] base_link 무게중심 랜덤화 실패, 질량만 흔듦:", e, flush=True)
+                com_state["ok"] = False
+        info["total_kg"] = float(np.array(view.get_body_masses()).sum())
+        return info
     print("articulation root:", art_root)
 
     set_camera_view = None
@@ -346,6 +383,9 @@ def main():
         from isaacsim.core.utils.viewports import set_camera_view
 
     out_dir = Path(args.out) / (f"m{args.mass:g}_{args.mass_mode}_f{FRICTION:g}" if args.mass else f"urdf_f{FRICTION:g}")
+    if args.mass_rand:
+        out_dir = out_dir.with_name(out_dir.name + "_mrand")
+    mrng = np.random.default_rng(SEED)
     out_dir.mkdir(parents=True, exist_ok=True)
     rows = []
     dt = 1.0 / 60.0   # world.step 1번 = rendering_dt(1/60s), wasd와 같은 기준
@@ -370,6 +410,7 @@ def main():
         base_h = case["h"] if case["type"] == "pit" else 0.0
 
         for t in range(args.trials):
+            minfo = randomize_mass(mrng) if args.mass_rand else None
             # ---- 시작 자세 ----
             x0 = random.uniform(-0.05, 0.05)
             y0 = random.uniform(-0.05, 0.05)
@@ -457,7 +498,10 @@ def main():
                 "stand_clear_cm": round(stand_clear * 100, 2), "min_body_clear_cm": round(min_clear * 100, 2),
                 "max_roll_deg": round(max_roll, 1), "max_pitch_deg": round(max_pitch, 1),
                 "max_abs_y_cm": round(max_abs_y * 100, 1),
-                "mass_kg": round(mres[1], 2) if mres else "", "friction": FRICTION,
+                "mass_kg": round(minfo["total_kg"], 3) if minfo else (round(mres[1], 2) if mres else ""),
+                "base_com_cm": (f"{minfo['com_dx']*100:+.1f},{minfo['com_dy']*100:+.1f},{minfo['com_dz']*100:+.1f}"
+                                if minfo and minfo["com_applied"] else ""),
+                "friction": FRICTION,
             }
             rows.append(row)
             if frames:
