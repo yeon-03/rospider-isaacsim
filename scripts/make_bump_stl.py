@@ -4,7 +4,8 @@
   - 단면(진행 방향): 사다리꼴. 가운데 평평한 윗면 + 양쪽 경사면. 도면 비율(전체 1000 중 윗면 300) 유지
   - 가로 방향: 가운데 조각(같은 것 여러 개) + 양끝 날개 조각(평면에서 바깥 모서리가 둥글고,
     바깥쪽으로 갈수록 낮아짐. 실제 제품 사진 참고)
-  - 볼트 구멍, 바닥 홈, 윗면 무늬는 뺐다
+  - 윗면은 45도 바스켓 무늬 홈(--groove, 0이면 매끈). 볼트 구멍, 바닥 홈은 뺐다
+  - bump_assembly.stl 은 확인용이라 무늬 없음
 
 기본값: 진행 방향 400, 가로 전체 1100, 높이 80 (mm)
         = 끝 조각 100 x 2 + 가운데 조각 180 x 5
@@ -48,6 +49,40 @@ def corner_inset(x, a):
         return 0.0
     t = (rx - d) / rx                      # 0(모서리 끝) ~ 1(맨 끝)
     return ry * (1.0 - math.sqrt(max(0.0, 1.0 - t * t)))
+
+
+def weave_depth(x, y, a):
+    """바스켓 무늬 홈 깊이(0~groove). 45도 돌린 정사각 칸을 체크무늬로 나누고,
+    칸마다 줄무늬(ribs 개) 방향을 번갈아 바꿈. 칸 경계에도 홈."""
+    if a.groove <= 0:
+        return 0.0
+    u = (x + y) / math.sqrt(2.0)
+    v = (x - y) / math.sqrt(2.0)
+    C = a.cell
+    fu, fv = u / C - math.floor(u / C), v / C - math.floor(v / C)
+    if min(fu, 1 - fu, fv, 1 - fv) * C < a.line / 2:      # 칸 경계 홈
+        return a.groove
+    w = fv if (math.floor(u / C) + math.floor(v / C)) % 2 == 0 else fu
+    r = w * a.ribs - math.floor(w * a.ribs)               # 줄 하나 안에서 위치 0~1
+    if r < 1e-9 or r > 1 - 1e-9:
+        return a.groove
+    # 줄 경계에 홈: 가운데는 솟은 면, 경계 근처 line/2 는 홈, 그 사이는 45도 경사
+    d = min(r, 1 - r) * C / a.ribs                         # 줄 경계에서 거리(mm)
+    half = a.line / 2
+    if d <= half:
+        return a.groove
+    if d >= half + a.groove:
+        return 0.0
+    return a.groove - (d - half)
+
+
+def textured(zfun, a):
+    """윗면 높이에서 홈을 판다. 얇은 가장자리 근처는 무늬를 줄여서 뚫리지 않게."""
+    def f(x, y):
+        z = zfun(x, y)
+        fade = min(1.0, max(0.0, (z - a.edge - 1.0) / 6.0))
+        return z - weave_depth(x, y, a) * fade
+    return f
 
 
 # ---------------- 메시 ----------------
@@ -115,6 +150,11 @@ def sample_x(a, x0, x1):
         for base in (0.0, L - a.corner_x):
             pts.add(base + a.corner_x * k / a.seg)
     pts |= {ramp, L - ramp}
+    if a.groove > 0:                                       # 무늬용 균일 간격
+        k = 0
+        while k * a.res <= L:
+            pts.add(k * a.res)
+            k += 1
     return sorted(p for p in pts if x0 - 1e-9 <= p <= x1 + 1e-9)
 
 
@@ -128,9 +168,12 @@ def end_height(x, y, a):
 def piece(a, kind, x0, x1):
     xs = sample_x(a, x0, x1)
     if kind == "mid":
-        T = solid(xs, [0.0] * len(xs), a.mid_w, lambda x, y: profile(x, a))
+        nt = max(1, math.ceil(a.mid_w / a.res)) if a.groove > 0 else 1
+        T = solid(xs, [0.0] * len(xs), a.mid_w, textured(lambda x, y: profile(x, a), a), nt=nt)
     else:   # 끝 조각: y=0 쪽이 바깥(둥근 면), y=end_w 쪽이 가운데 조각과 맞닿는 면
-        T = solid(xs, [corner_inset(x, a) for x in xs], a.end_w, lambda x, y: end_height(x, y, a), nt=a.seg)
+        nt = max(a.seg, math.ceil(a.end_w / a.res)) if a.groove > 0 else a.seg
+        T = solid(xs, [corner_inset(x, a) for x in xs], a.end_w,
+                  textured(lambda x, y: end_height(x, y, a), a), nt=nt)
     return shift(T, dx=-x0)
 
 
@@ -146,6 +189,11 @@ def main():
     ap.add_argument("--corner_x", type=float, default=None, help="끝 둥근 모서리 진행 방향 크기 (기본: 도면 비율 0.17 x length)")
     ap.add_argument("--corner_y", type=float, default=None, help="끝 둥근 모서리 가로 크기 (기본: end_w - 25)")
     ap.add_argument("--seg", type=int, default=24, help="둥근 모서리 분할 수")
+    ap.add_argument("--groove", type=float, default=1.2, help="윗면 무늬 홈 깊이 mm (0이면 무늬 없음)")
+    ap.add_argument("--cell", type=float, default=24.0, help="무늬 칸 한 변 mm (45도 돌린 정사각)")
+    ap.add_argument("--ribs", type=int, default=3, help="칸 하나 안의 줄 개수")
+    ap.add_argument("--line", type=float, default=1.2, help="홈 바닥 폭 mm")
+    ap.add_argument("--res", type=float, default=0.6, help="무늬 메시 간격 mm (작을수록 곱지만 파일 커짐)")
     ap.add_argument("--out", default="cad/bump")
     a = ap.parse_args()
     a.top = 0.3 * a.length if a.top is None else a.top
@@ -165,7 +213,10 @@ def main():
     print(f"bump_mid.stl  {L:.0f} x {a.mid_w:.0f}  x {a.n_mid}개")
     print(f"bump_end.stl  {L:.0f} x {a.end_w:.0f}  x 2개 (반대쪽은 180도 돌림)")
 
-    # 조립 확인용: 끝(y=0쪽 둥근 면) + 가운데 n개 + 끝(180도 회전)
+    # 조립 확인용: 끝(y=0쪽 둥근 면) + 가운데 n개 + 끝(180도 회전). 파일이 커져서 무늬는 뺌
+    g, a.groove = a.groove, 0.0
+    mid, end = piece(a, "mid", 0.0, L), piece(a, "end", 0.0, L)
+    a.groove = g
     asm = list(end)
     y = a.end_w
     for _ in range(a.n_mid):
