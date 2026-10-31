@@ -1,13 +1,27 @@
-"""과속방지턱 3D 프린팅용 STL 생성.
+"""과속방지턱 3D 프린팅용 STL 생성 (조립식 고무 과속방지턱 도면 축소판).
 
-단면은 obstacle_sweep.py 의 bump_profile 과 같은 원호형.
-프린터 베드에 들어가도록 진행 방향(x)과 가로 방향(y)으로 조각을 나눠 저장한다.
+도면(1000 과속방지턱)을 참고한 형태:
+  - 단면(진행 방향): 사다리꼴. 가운데 평평한 윗면 + 양쪽 경사면. 도면 비율(전체 1000 중 윗면 300) 유지
+  - 가로 방향: 가운데 조각(같은 것 여러 개) + 양끝 날개 조각(평면에서 바깥 모서리가 둥글고,
+    바깥쪽으로 갈수록 낮아짐. 실제 제품 사진 참고)
+  - 볼트 구멍, 바닥 홈, 윗면 무늬는 뺐다
 
-    python3 scripts/make_bump_stl.py                       # 기본: 높이 80, 진행 400, 가로 500 (mm)
-    python3 scripts/make_bump_stl.py --length 500 --bed 250
+기본값: 진행 방향 400, 가로 전체 1100, 높이 80 (mm)
+        = 끝 조각 100 x 2 + 가운데 조각 180 x 5
 
-좌표: x=진행 방향, y=가로(턱 길이 방향), z=위. 단위 mm. 바닥면 z=0.
-외부 패키지 없이 바이너리 STL 을 직접 쓴다.
+    python3 scripts/make_bump_stl.py
+    python3 scripts/make_bump_stl.py --mid_w 225 --n_mid 4      # 끝 100 x2 + 225 x4
+
+출력 (cad/bump/):
+  bump_mid.stl          가운데 조각 (n_mid 개 출력)
+  bump_end.stl          끝 조각 (2개 출력, 반대쪽 끝은 180도 돌려서 놓으면 됨)
+  bump_assembly.stl     조립 모양 확인용 (출력용 아님)
+  half/                 진행 방향 400이 베드에 안 들어갈 때 쓰는 반쪽 조각
+    bump_mid_half.stl         가운데 반쪽 (가운데 조각 1개당 2개, 하나는 180도 돌려서 맞댐)
+    bump_end_half.stl         끝 반쪽
+    bump_end_half_mirror.stl  끝 반쪽 거울상 (끝 조각 1개 = half + mirror)
+
+좌표: x=진행 방향, y=가로, z=위. 단위 mm. 바닥 z=0. 외부 패키지 없이 바이너리 STL 을 직접 쓴다.
 """
 import argparse
 import math
@@ -15,100 +29,158 @@ import struct
 from pathlib import Path
 
 
-def bump_profile(x, h, w):
-    """obstacle_sweep.py 와 같은 원호형 단면. x는 턱 시작점 기준 (0~w)."""
-    if x <= 0.0 or x >= w:
+# ---------------- 형상 ----------------
+def profile(x, a):
+    """진행 방향 단면 높이. 양 끝 edge 두께에서 경사로 올라가 가운데 top 폭만큼 평평."""
+    L, h, top, e = a.length, a.height, a.top, a.edge
+    ramp = (L - top) / 2.0
+    d = min(x, L - x)                      # 가까운 끝에서 거리
+    if d >= ramp:
+        return h
+    return e + (h - e) * max(0.0, d) / ramp
+
+
+def corner_inset(x, a):
+    """끝 조각 바깥쪽 모서리(평면) 둥글리기. 바깥 면이 x 위치에서 안쪽으로 들어간 양(mm)."""
+    rx, ry = a.corner_x, a.corner_y
+    d = min(x, a.length - x)
+    if d >= rx:
         return 0.0
-    r = (w * w / 4.0 + h * h) / (2.0 * h)
-    d = x - w / 2.0
-    return max(0.0, math.sqrt(max(0.0, r * r - d * d)) - (r - h))
+    t = (rx - d) / rx                      # 0(모서리 끝) ~ 1(맨 끝)
+    return ry * (1.0 - math.sqrt(max(0.0, 1.0 - t * t)))
 
 
-def normal(a, b, c):
-    ux, uy, uz = b[0] - a[0], b[1] - a[1], b[2] - a[2]
-    vx, vy, vz = c[0] - a[0], c[1] - a[1], c[2] - a[2]
+# ---------------- 메시 ----------------
+def normal(p, q, r):
+    ux, uy, uz = q[0] - p[0], q[1] - p[1], q[2] - p[2]
+    vx, vy, vz = r[0] - p[0], r[1] - p[1], r[2] - p[2]
     nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
     n = math.sqrt(nx * nx + ny * ny + nz * nz) or 1.0
     return (nx / n, ny / n, nz / n)
 
 
-def write_stl(path, tris, name):
+def write_stl(path, tris):
+    path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "wb") as f:
-        f.write(name.encode()[:80].ljust(80, b" "))
+        f.write(path.name.encode()[:80].ljust(80, b" "))
         f.write(struct.pack("<I", len(tris)))
-        for a, b, c in tris:
-            f.write(struct.pack("<3f", *normal(a, b, c)))
-            for p in (a, b, c):
+        for t in tris:
+            f.write(struct.pack("<3f", *normal(*t)))
+            for p in t:
                 f.write(struct.pack("<3f", *p))
             f.write(b"\0\0")
 
 
-def piece(xs, zs, y0, y1):
-    """단면 (xs, zs) 위쪽 곡선 + 평평한 바닥을 y0~y1 로 압출한 닫힌 솔리드. 바깥 방향 법선."""
-    tris = []
+def solid(xs, ylo, yhi, zfun, nt=1):
+    """x 마다 y 범위 [ylo(x), yhi], 윗면 높이 zfun(x, y) 인 닫힌 솔리드 (바닥 z=0).
+    y 방향은 nt 칸으로 나눔 (높이가 y에 무관하면 1칸이면 충분)."""
     n = len(xs)
+    Y = [[ylo[i] + (yhi - ylo[i]) * j / nt for j in range(nt + 1)] for i in range(n)]
+    top = [[(xs[i], Y[i][j], zfun(xs[i], Y[i][j])) for j in range(nt + 1)] for i in range(n)]
+    bot = [[(xs[i], Y[i][j], 0.0) for j in range(nt + 1)] for i in range(n)]
+    T = []
     for i in range(n - 1):
-        xa, xb, za, zb = xs[i], xs[i + 1], zs[i], zs[i + 1]
-        # 윗면 (위쪽 바라봄)
-        tris.append(((xa, y0, za), (xb, y0, zb), (xb, y1, zb)))
-        tris.append(((xa, y0, za), (xb, y1, zb), (xa, y1, za)))
-        # 바닥면 (아래)
-        tris.append(((xa, y0, 0.0), (xa, y1, 0.0), (xb, y1, 0.0)))
-        tris.append(((xa, y0, 0.0), (xb, y1, 0.0), (xb, y0, 0.0)))
-        # 옆면 y0 (-y 방향)
-        tris.append(((xa, y0, 0.0), (xb, y0, 0.0), (xb, y0, zb)))
-        tris.append(((xa, y0, 0.0), (xb, y0, zb), (xa, y0, za)))
-        # 옆면 y1 (+y 방향)
-        tris.append(((xa, y1, 0.0), (xb, y1, zb), (xb, y1, 0.0)))
-        tris.append(((xa, y1, 0.0), (xa, y1, za), (xb, y1, zb)))
-    # 앞뒤 끝면 (x 최소: -x, x 최대: +x)
-    x0, z0 = xs[0], zs[0]
-    tris.append(((x0, y0, 0.0), (x0, y0, z0), (x0, y1, z0)))
-    tris.append(((x0, y0, 0.0), (x0, y1, z0), (x0, y1, 0.0)))
-    x1, z1 = xs[-1], zs[-1]
-    tris.append(((x1, y0, 0.0), (x1, y1, z1), (x1, y0, z1)))
-    tris.append(((x1, y0, 0.0), (x1, y1, 0.0), (x1, y1, z1)))
-    return tris
+        for j in range(nt):
+            a, b, c, d = top[i][j], top[i + 1][j], top[i + 1][j + 1], top[i][j + 1]
+            T += [(a, b, c), (a, c, d)]                    # 윗면
+            a, b, c, d = bot[i][j], bot[i + 1][j], bot[i + 1][j + 1], bot[i][j + 1]
+            T += [(a, c, b), (a, d, c)]                    # 바닥
+        # ylo 쪽 옆면(j=0), yhi 쪽 옆면(j=nt)
+        A, B, a_, b_ = top[i][0], top[i + 1][0], bot[i][0], bot[i + 1][0]
+        T += [(a_, b_, B), (a_, B, A)]
+        A, B, a_, b_ = top[i][nt], top[i + 1][nt], bot[i][nt], bot[i + 1][nt]
+        T += [(a_, B, b_), (a_, A, B)]
+    for j in range(nt):                                    # 앞(x 최소) / 뒤(x 최대) 끝면
+        a, b, c, d = bot[0][j], bot[0][j + 1], top[0][j + 1], top[0][j]
+        T += [(a, c, b), (a, d, c)]
+        k = n - 1
+        a, b, c, d = bot[k][j], bot[k][j + 1], top[k][j + 1], top[k][j]
+        T += [(a, b, c), (a, c, d)]
+    return T
+
+
+def mirror_y(T, w):
+    return [tuple((p[0], w - p[1], p[2]) for p in (t[0], t[2], t[1])) for t in T]
+
+
+def shift(T, dx=0.0, dy=0.0):
+    return [tuple((p[0] + dx, p[1] + dy, p[2]) for p in t) for t in T]
+
+
+def sample_x(a, x0, x1):
+    """경사가 꺾이는 점을 꼭 포함하고, 둥근 모서리 구간은 촘촘하게."""
+    L, ramp = a.length, (a.length - a.top) / 2.0
+    pts = {x0, x1}
+    for k in range(a.seg + 1):
+        for base in (0.0, L - a.corner_x):
+            pts.add(base + a.corner_x * k / a.seg)
+    pts |= {ramp, L - ramp}
+    return sorted(p for p in pts if x0 - 1e-9 <= p <= x1 + 1e-9)
+
+
+def end_height(x, y, a):
+    """끝 조각 윗면: 진행 방향 단면과, 바깥 면에서 안쪽으로 올라가는 경사 중 낮은 쪽 (사진처럼 끝이 비스듬히 내려감)."""
+    d = y - corner_inset(x, a)                             # 바깥 면에서 안쪽으로 거리
+    side = a.edge + (a.height - a.edge) * max(0.0, d) / a.end_w
+    return min(profile(x, a), side)
+
+
+def piece(a, kind, x0, x1):
+    xs = sample_x(a, x0, x1)
+    if kind == "mid":
+        T = solid(xs, [0.0] * len(xs), a.mid_w, lambda x, y: profile(x, a))
+    else:   # 끝 조각: y=0 쪽이 바깥(둥근 면), y=end_w 쪽이 가운데 조각과 맞닿는 면
+        T = solid(xs, [corner_inset(x, a) for x in xs], a.end_w, lambda x, y: end_height(x, y, a), nt=a.seg)
+    return shift(T, dx=-x0)
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--height", type=float, default=80.0, help="턱 높이 mm")
-    ap.add_argument("--length", type=float, default=400.0, help="진행 방향 폭 mm (시뮬 기본 0.40m)")
-    ap.add_argument("--width", type=float, default=500.0, help="가로 길이 mm (코스 폭)")
-    ap.add_argument("--bed", type=float, default=200.0, help="조각 최대 크기 mm (베드보다 조금 작게)")
-    ap.add_argument("--min_edge", type=float, default=2.0, help="가장자리 최소 두께 mm (0이면 칼날처럼 얇아져 출력 불가)")
-    ap.add_argument("--seg", type=int, default=160, help="단면 분할 수 (전체 길이 기준)")
-    ap.add_argument("--out", default="cad/bump", help="출력 폴더")
+    ap.add_argument("--height", type=float, default=80.0, help="높이 mm")
+    ap.add_argument("--length", type=float, default=400.0, help="진행 방향 길이 mm")
+    ap.add_argument("--top", type=float, default=None, help="윗면 평평한 폭 mm (기본: 도면 비율 0.3 x length)")
+    ap.add_argument("--edge", type=float, default=3.0, help="앞뒤 가장자리 두께 mm")
+    ap.add_argument("--mid_w", type=float, default=180.0, help="가운데 조각 가로 mm")
+    ap.add_argument("--n_mid", type=int, default=5, help="가운데 조각 개수")
+    ap.add_argument("--end_w", type=float, default=100.0, help="끝 조각 가로 mm")
+    ap.add_argument("--corner_x", type=float, default=None, help="끝 둥근 모서리 진행 방향 크기 (기본: 도면 비율 0.17 x length)")
+    ap.add_argument("--corner_y", type=float, default=None, help="끝 둥근 모서리 가로 크기 (기본: end_w - 25)")
+    ap.add_argument("--seg", type=int, default=24, help="둥근 모서리 분할 수")
+    ap.add_argument("--out", default="cad/bump")
     a = ap.parse_args()
+    a.top = 0.3 * a.length if a.top is None else a.top
+    a.corner_x = 0.17 * a.length if a.corner_x is None else a.corner_x
+    a.corner_y = a.end_w - 25.0 if a.corner_y is None else a.corner_y
 
-    nx = max(1, math.ceil(a.length / a.bed))
-    ny = max(1, math.ceil(a.width / a.bed))
     out = Path(a.out)
-    out.mkdir(parents=True, exist_ok=True)
-    tag = f"h{a.height:.0f}_l{a.length:.0f}_w{a.width:.0f}"
+    L, H = a.length, a.height
+    total = 2 * a.end_w + a.n_mid * a.mid_w
+    ramp = (L - a.top) / 2.0
+    print(f"전체 {L:.0f} x {total:.0f} x {H:.0f} mm, 경사 {math.degrees(math.atan((H - a.edge) / ramp)):.1f}도")
 
-    for ix in range(nx):
-        xa, xb = a.length * ix / nx, a.length * (ix + 1) / nx
-        k = max(2, round(a.seg * (xb - xa) / a.length))
-        xs = [xa + (xb - xa) * i / k for i in range(k + 1)]
-        zs = [max(a.min_edge, bump_profile(x, a.height, a.length)) for x in xs]
-        for iy in range(ny):
-            ya, yb = a.width * iy / ny, a.width * (iy + 1) / ny
-            # 조각마다 원점으로 옮겨서 저장 (슬라이서에서 바로 베드 위에 놓이게)
-            tris = piece([x - xa for x in xs], zs, 0.0, yb - ya)
-            name = f"bump_{tag}_x{ix + 1}of{nx}_y{iy + 1}of{ny}.stl"
-            write_stl(out / name, tris, name)
-            print(f"{name}: {xb - xa:.0f} x {yb - ya:.0f} x {max(zs):.1f} mm, 삼각형 {len(tris)}")
+    mid, end = piece(a, "mid", 0.0, L), piece(a, "end", 0.0, L)
+    write_stl(out / "bump_mid.stl", mid)
+    write_stl(out / "bump_end.stl", end)
+    print(f"끝 조각 바깥 경사 {math.degrees(math.atan((H - a.edge) / a.end_w)):.1f}도")
+    print(f"bump_mid.stl  {L:.0f} x {a.mid_w:.0f}  x {a.n_mid}개")
+    print(f"bump_end.stl  {L:.0f} x {a.end_w:.0f}  x 2개 (반대쪽은 180도 돌림)")
 
-    if nx * ny > 1:
-        tris = piece(
-            [a.length * i / a.seg for i in range(a.seg + 1)],
-            [max(a.min_edge, bump_profile(a.length * i / a.seg, a.height, a.length)) for i in range(a.seg + 1)],
-            0.0, a.width)
-        name = f"bump_{tag}_full.stl"
-        write_stl(out / name, tris, name)
-        print(f"{name}: 전체 모양 확인용 (조각 안 나눔)")
+    # 조립 확인용: 끝(y=0쪽 둥근 면) + 가운데 n개 + 끝(180도 회전)
+    asm = list(end)
+    y = a.end_w
+    for _ in range(a.n_mid):
+        asm += shift(mid, dy=y)
+        y += a.mid_w
+    asm += [tuple((L - p[0], y + a.end_w - p[1], p[2]) for p in t) for t in end]
+    write_stl(out / "bump_assembly.stl", asm)
+
+    # 반쪽 (진행 방향을 가운데에서 자름)
+    h = L / 2.0
+    write_stl(out / "half" / "bump_mid_half.stl", piece(a, "mid", 0.0, h))
+    eh = piece(a, "end", 0.0, h)
+    write_stl(out / "half" / "bump_end_half.stl", eh)
+    write_stl(out / "half" / "bump_end_half_mirror.stl", mirror_y(eh, a.end_w))
+    print(f"half/  반쪽 {h:.0f} x (가운데 {a.mid_w:.0f} / 끝 {a.end_w:.0f})")
 
 
 if __name__ == "__main__":
