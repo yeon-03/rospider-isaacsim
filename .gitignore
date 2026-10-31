@@ -10,3 +10,4 @@ rospider_urdf_ready/*
 !rospider_urdf_ready/rospider_wasd.py
 # 스크립트로 생성 (무늬 넣으면 수십 MB)
 cad/**/*.stl
+cad/**/*.3mf

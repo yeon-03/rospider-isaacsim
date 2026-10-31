@@ -5,7 +5,7 @@
   - 가로 방향: 가운데 조각(같은 것 여러 개) + 양끝 날개 조각(평면에서 바깥 모서리가 둥글고,
     바깥쪽으로 갈수록 낮아짐. 실제 제품 사진 참고)
   - 윗면은 45도 바스켓 무늬 홈(--groove, 0이면 매끈). 볼트 구멍, 바닥 홈은 뺐다
-  - bump_assembly.stl 은 확인용이라 무늬 없음
+  - bump_assembly.3mf 는 조각 7개를 조립 위치에 놓은 확인용 (무늬 포함, 조각마다 따로 색 지정 가능)
 
 기본값: 진행 방향 400, 가로 전체 1100, 높이 80 (mm)
         = 끝 조각 100 x 2 + 가운데 조각 180 x 5
@@ -16,7 +16,9 @@
 출력 (cad/bump/):
   bump_mid.stl          가운데 조각 (n_mid 개 출력)
   bump_end.stl          끝 조각 (2개 출력, 반대쪽 끝은 180도 돌려서 놓으면 됨)
-  bump_assembly.stl     조립 모양 확인용 (출력용 아님)
+  bump_assembly.3mf     조립 확인용 (출력용 아님). 조각 7개가 각각 객체, 노랑/검정 번갈아 색 지정.
+                        파일 크기 때문에 무늬 메시 간격은 --asm_res (기본 1.0mm)
+  bump_assembly.stl     조립 확인용, 무늬 없는 단순 버전
   half/                 진행 방향 400이 베드에 안 들어갈 때 쓰는 반쪽 조각
     bump_mid_half.stl         가운데 반쪽 (가운데 조각 1개당 2개, 하나는 180도 돌려서 맞댐)
     bump_end_half.stl         끝 반쪽
@@ -27,6 +29,7 @@
 import argparse
 import math
 import struct
+import zipfile
 from pathlib import Path
 
 
@@ -104,6 +107,53 @@ def write_stl(path, tris):
             for p in t:
                 f.write(struct.pack("<3f", *p))
             f.write(b"\0\0")
+
+
+def mesh_xml(T):
+    """삼각형 목록 -> 3MF <mesh> 문자열 (꼭짓점 중복 제거, 면적 0 삼각형 제외)."""
+    idx, verts, tris = {}, [], []
+    for t in T:
+        ids = []
+        for p in t:
+            k = (round(p[0], 4), round(p[1], 4), round(p[2], 4))
+            if k not in idx:
+                idx[k] = len(verts)
+                verts.append(k)
+            ids.append(idx[k])
+        if len(set(ids)) == 3:
+            tris.append(ids)
+    v = "".join(f'<vertex x="{x:g}" y="{y:g}" z="{z:g}"/>' for x, y, z in verts)
+    f = "".join(f'<triangle v1="{a}" v2="{b}" v3="{c}"/>' for a, b, c in tris)
+    return f"<mesh><vertices>{v}</vertices><triangles>{f}</triangles></mesh>"
+
+
+def write_3mf(path, objects):
+    """objects: [(이름, mesh_xml, 색 인덱스, (dx, dy, 180도 회전 여부))]. 색 0=노랑, 1=검정."""
+    res = ['<basematerials id="1"><base name="yellow" displaycolor="#F2C230FF"/>'
+           '<base name="black" displaycolor="#2A2A2AFF"/></basematerials>']
+    items = []
+    for i, (name, mx, color, (dx, dy, rot)) in enumerate(objects):
+        oid = i + 2
+        res.append(f'<object id="{oid}" name="{name}" type="model" pid="1" pindex="{color}">{mx}</object>')
+        m = f"-1 0 0 0 -1 0 0 0 1 {dx:g} {dy:g} 0" if rot else f"1 0 0 0 1 0 0 0 1 {dx:g} {dy:g} 0"
+        items.append(f'<item objectid="{oid}" transform="{m}"/>')
+    model = ('<?xml version="1.0" encoding="UTF-8"?>\n'
+             '<model unit="millimeter" xml:lang="en-US" '
+             'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">'
+             f'<resources>{"".join(res)}</resources><build>{"".join(items)}</build></model>')
+    types = ('<?xml version="1.0" encoding="UTF-8"?>\n'
+             '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+             '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+             '<Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>'
+             '</Types>')
+    rels = ('<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Target="/3D/3dmodel.model" Id="rel0" '
+            'Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>')
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", types)
+        z.writestr("_rels/.rels", rels)
+        z.writestr("3D/3dmodel.model", model)
 
 
 def solid(xs, ylo, yhi, zfun, nt=1):
@@ -194,6 +244,7 @@ def main():
     ap.add_argument("--ribs", type=int, default=3, help="칸 하나 안의 줄 개수")
     ap.add_argument("--line", type=float, default=1.2, help="홈 바닥 폭 mm")
     ap.add_argument("--res", type=float, default=0.6, help="무늬 메시 간격 mm (작을수록 곱지만 파일 커짐)")
+    ap.add_argument("--asm_res", type=float, default=1.0, help="조립 3MF 의 무늬 메시 간격 mm (파일 크기용)")
     ap.add_argument("--out", default="cad/bump")
     a = ap.parse_args()
     a.top = 0.3 * a.length if a.top is None else a.top
@@ -213,7 +264,20 @@ def main():
     print(f"bump_mid.stl  {L:.0f} x {a.mid_w:.0f}  x {a.n_mid}개")
     print(f"bump_end.stl  {L:.0f} x {a.end_w:.0f}  x 2개 (반대쪽은 180도 돌림)")
 
-    # 조립 확인용: 끝(y=0쪽 둥근 면) + 가운데 n개 + 끝(180도 회전). 파일이 커져서 무늬는 뺌
+    # 조립 확인용 3MF: 끝(y=0쪽 둥근 면) + 가운데 n개 + 끝(180도 회전), 색 번갈아
+    r, a.res = a.res, a.asm_res
+    mx_mid, mx_end = mesh_xml(piece(a, "mid", 0.0, L)), mesh_xml(piece(a, "end", 0.0, L))
+    a.res = r
+    objs = [("end_1", mx_end, 1, (0.0, 0.0, False))]
+    y = a.end_w
+    for k in range(a.n_mid):
+        objs.append((f"mid_{k + 1}", mx_mid, k % 2, (0.0, y, False)))
+        y += a.mid_w
+    objs.append(("end_2", mx_end, (a.n_mid) % 2, (L, y + a.end_w, True)))
+    write_3mf(out / "bump_assembly.3mf", objs)
+    print(f"bump_assembly.3mf  조각 {len(objs)}개 조립 (무늬 간격 {a.asm_res}mm)")
+
+    # 조립 확인용 STL: 무늬 없는 단순 버전
     g, a.groove = a.groove, 0.0
     mid, end = piece(a, "mid", 0.0, L), piece(a, "end", 0.0, L)
     a.groove = g
