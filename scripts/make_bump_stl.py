@@ -30,6 +30,8 @@ import argparse
 import math
 import struct
 import zipfile
+
+import numpy as np
 from pathlib import Path
 
 
@@ -128,9 +130,10 @@ def mesh_xml(T):
 
 
 def write_3mf(path, objects):
-    """objects: [(이름, mesh_xml, 색 인덱스, (dx, dy, 180도 회전 여부))]. 색 0=노랑, 1=검정."""
+    """objects: [(이름, mesh_xml, 색 인덱스, (dx, dy, 180도 회전 여부))]. 색 0=노랑, 1=검정, 2=빨강."""
     res = ['<basematerials id="1"><base name="yellow" displaycolor="#F2C230FF"/>'
-           '<base name="black" displaycolor="#2A2A2AFF"/></basematerials>']
+           '<base name="black" displaycolor="#2A2A2AFF"/>'
+           '<base name="red" displaycolor="#D03030FF"/></basematerials>']
     items = []
     for i, (name, mx, color, (dx, dy, rot)) in enumerate(objects):
         oid = i + 2
@@ -227,6 +230,100 @@ def piece(a, kind, x0, x1):
     return shift(T, dx=-x0)
 
 
+# ---------------- 나비 키 (조각 연결) ----------------
+def wing(a, xc, y0, sgn):
+    """맞닿는 면 y0 에서 sgn 방향(+1/-1)으로 벌어지는 나비 날개(사다리꼴) 평면 좌표."""
+    n, t, l = a.key_neck / 2, a.key_tail / 2, a.key_wing
+    e = 0.05 * -sgn                                        # 면 바깥으로 살짝 내밀어 경계면 겹침 방지
+    pts = [(xc - n, y0 + e), (xc + n, y0 + e), (xc + t, y0 + sgn * l), (xc - t, y0 + sgn * l)]
+    return pts if sgn > 0 else pts[::-1]                   # 반시계 방향 유지
+
+
+def key_centers(a):
+    return [a.length / 2 - a.key_dx, a.length / 2 + a.key_dx]
+
+
+def slot_cut(a, kind, x0, x1):
+    """조각에 팔 홈 (바닥 z=0 에서 위로 key_h + 1). x0~x1 안에 완전히 든 홈만."""
+    import manifold3d as m3
+    faces = [(a.end_w, -1)] if kind == "end" else [(0.0, +1), (a.mid_w, -1)]
+    cuts = None
+    for xc in key_centers(a):
+        if xc - a.key_tail / 2 < x0 or xc + a.key_tail / 2 > x1:
+            continue
+        for y0, sgn in faces:
+            c = m3.Manifold.extrude(m3.CrossSection([wing(a, xc, y0, sgn)]), a.key_h + 1.0)
+            c = c.translate((0.0, 0.0, -0.5))              # 바닥면 아래까지 뚫음
+            cuts = c if cuts is None else cuts + c
+    return cuts
+
+
+def key_vf(a):
+    """나비 키 (틈 key_gap 만큼 줄임, 위쪽 끝 1mm 모따기). 맞닿는 선이 y=0, 중심 x=0."""
+    import manifold3d as m3
+    parts = []
+    for sgn in (+1, -1):
+        base = m3.CrossSection([wing(a, 0.0, 0.0, sgn)]).offset(-a.key_gap, m3.JoinType.Miter)
+        top = base.offset(-1.0, m3.JoinType.Miter)
+        pts = [(x, y, 0.0) for poly in base.to_polygons() for x, y in poly]
+        pts += [(x, y, a.key_h - 1.0) for poly in base.to_polygons() for x, y in poly]
+        pts += [(x, y, a.key_h) for poly in top.to_polygons() for x, y in poly]
+        parts.append(m3.Manifold.hull_points(pts))
+    k = parts[0] + parts[1]
+    mm = k.to_mesh()
+    return np.asarray(mm.vert_properties)[:, :3].astype(np.float64), np.asarray(mm.tri_verts)
+
+
+# ---------------- 메시 변환 / 저장 (numpy) ----------------
+def to_vf(T):
+    arr = np.asarray(T, dtype=np.float64).reshape(-1, 3)
+    V, inv = np.unique(np.round(arr, 5), axis=0, return_inverse=True)
+    F = inv.reshape(-1, 3)
+    F = F[(F[:, 0] != F[:, 1]) & (F[:, 1] != F[:, 2]) & (F[:, 0] != F[:, 2])]
+    return V, F
+
+
+def piece_vf(a, kind, x0, x1, keys=True):
+    V, F = to_vf(piece(a, kind, x0, x1))
+    if not keys:
+        return V, F
+    import manifold3d as m3
+    cuts = slot_cut(a, kind, x0, x1)
+    if cuts is None:
+        return V, F
+    body = m3.Manifold(m3.Mesh(vert_properties=V.astype(np.float32), tri_verts=F.astype(np.uint32)))
+    if body.status() != m3.Error.NoError:
+        raise SystemExit(f"{kind} 메시가 닫혀 있지 않음: {body.status()}")
+    body = body - cuts.translate((-x0, 0.0, 0.0))
+    mm = body.to_mesh()
+    return np.asarray(mm.vert_properties)[:, :3].astype(np.float64), np.asarray(mm.tri_verts)
+
+
+def write_stl_vf(path, V, F):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    P = V[F].astype(np.float32)
+    nrm = np.cross(P[:, 1] - P[:, 0], P[:, 2] - P[:, 0])
+    nrm /= np.linalg.norm(nrm, axis=1, keepdims=True) + 1e-12
+    rec = np.zeros(len(F), dtype=np.dtype([("n", "<3f4"), ("v", "<9f4"), ("a", "<u2")]))
+    rec["n"], rec["v"] = nrm, P.reshape(-1, 9)
+    with open(path, "wb") as f:
+        f.write(path.name.encode()[:80].ljust(80, b" "))
+        f.write(struct.pack("<I", len(F)))
+        f.write(rec.tobytes())
+
+
+def mesh_xml_vf(V, F):
+    v = "".join(f'<vertex x="{x:.4g}" y="{y:.4g}" z="{z:.4g}"/>' for x, y, z in V.tolist())
+    t = "".join(f'<triangle v1="{i}" v2="{j}" v3="{k}"/>' for i, j, k in F.tolist())
+    return f"<mesh><vertices>{v}</vertices><triangles>{t}</triangles></mesh>"
+
+
+def mirror_y_vf(V, F, w):
+    V = V.copy()
+    V[:, 1] = w - V[:, 1]
+    return V, F[:, ::-1]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--height", type=float, default=80.0, help="높이 mm")
@@ -245,39 +342,70 @@ def main():
     ap.add_argument("--line", type=float, default=1.2, help="홈 바닥 폭 mm")
     ap.add_argument("--res", type=float, default=0.6, help="무늬 메시 간격 mm (작을수록 곱지만 파일 커짐)")
     ap.add_argument("--asm_res", type=float, default=1.0, help="조립 3MF 의 무늬 메시 간격 mm (파일 크기용)")
+    ap.add_argument("--no_keys", action="store_true", help="나비 키 홈을 파지 않음")
+    ap.add_argument("--key_h", type=float, default=40.0, help="나비 키 높이 mm (바닥에서 위로)")
+    ap.add_argument("--key_neck", type=float, default=14.0, help="나비 키 잘록한 폭 mm (맞닿는 선)")
+    ap.add_argument("--key_tail", type=float, default=26.0, help="나비 키 넓은 끝 폭 mm")
+    ap.add_argument("--key_wing", type=float, default=18.0, help="날개 하나 길이 mm (맞닿는 선에서 조각 안쪽으로)")
+    ap.add_argument("--key_dx", type=float, default=80.0, help="키 위치: 가운데에서 앞뒤로 mm (2개)")
+    ap.add_argument("--key_gap", type=float, default=0.3, help="키 틈 mm (한쪽). 빡빡하면 0.4")
     ap.add_argument("--out", default="cad/bump")
     a = ap.parse_args()
     a.top = 0.3 * a.length if a.top is None else a.top
     a.corner_x = 0.17 * a.length if a.corner_x is None else a.corner_x
     a.corner_y = a.end_w - 25.0 if a.corner_y is None else a.corner_y
+    keys = not a.no_keys
 
     out = Path(a.out)
     L, H = a.length, a.height
     total = 2 * a.end_w + a.n_mid * a.mid_w
     ramp = (L - a.top) / 2.0
     print(f"전체 {L:.0f} x {total:.0f} x {H:.0f} mm, 경사 {math.degrees(math.atan((H - a.edge) / ramp)):.1f}도")
-
-    mid, end = piece(a, "mid", 0.0, L), piece(a, "end", 0.0, L)
-    write_stl(out / "bump_mid.stl", mid)
-    write_stl(out / "bump_end.stl", end)
     print(f"끝 조각 바깥 경사 {math.degrees(math.atan((H - a.edge) / a.end_w)):.1f}도")
+    if keys:
+        zmin = min(profile(xc - a.key_tail / 2, a) for xc in key_centers(a)) - a.groove
+        print(f"나비 키: x={key_centers(a)}, 높이 {a.key_h}, 키 위 남는 두께 최소 {zmin - a.key_h - 0.5:.1f}mm")
+
+    write_stl_vf(out / "bump_mid.stl", *piece_vf(a, "mid", 0.0, L, keys))
+    write_stl_vf(out / "bump_end.stl", *piece_vf(a, "end", 0.0, L, keys))
     print(f"bump_mid.stl  {L:.0f} x {a.mid_w:.0f}  x {a.n_mid}개")
     print(f"bump_end.stl  {L:.0f} x {a.end_w:.0f}  x 2개 (반대쪽은 180도 돌림)")
+    n_keys = 2 * (a.n_mid + 1)
+    if keys:
+        kv, kf = key_vf(a)
+        write_stl_vf(out / "bump_key.stl", kv, kf)
+        print(f"bump_key.stl  나비 키 x {n_keys}개")
 
-    # 조립 확인용 3MF: 끝(y=0쪽 둥근 면) + 가운데 n개 + 끝(180도 회전), 색 번갈아
+    # 반쪽 (진행 방향을 가운데에서 자름)
+    h = L / 2.0
+    write_stl_vf(out / "half" / "bump_mid_half.stl", *piece_vf(a, "mid", 0.0, h, keys))
+    ev, ef = piece_vf(a, "end", 0.0, h, keys)
+    write_stl_vf(out / "half" / "bump_end_half.stl", ev, ef)
+    write_stl_vf(out / "half" / "bump_end_half_mirror.stl", *mirror_y_vf(ev, ef, a.end_w))
+    print(f"half/  반쪽 {h:.0f} x (가운데 {a.mid_w:.0f} / 끝 {a.end_w:.0f})")
+
+    # 조립 확인용 3MF: 끝(y=0쪽 둥근 면) + 가운데 n개 + 끝(180도 회전), 색 번갈아, 키는 빨강
     r, a.res = a.res, a.asm_res
-    mx_mid, mx_end = mesh_xml(piece(a, "mid", 0.0, L)), mesh_xml(piece(a, "end", 0.0, L))
+    mx_mid = mesh_xml_vf(*piece_vf(a, "mid", 0.0, L, keys))
+    mx_end = mesh_xml_vf(*piece_vf(a, "end", 0.0, L, keys))
     a.res = r
     objs = [("end_1", mx_end, 1, (0.0, 0.0, False))]
+    joints = [a.end_w]
     y = a.end_w
     for k in range(a.n_mid):
         objs.append((f"mid_{k + 1}", mx_mid, k % 2, (0.0, y, False)))
         y += a.mid_w
-    objs.append(("end_2", mx_end, (a.n_mid) % 2, (L, y + a.end_w, True)))
+        joints.append(y)
+    objs.append(("end_2", mx_end, a.n_mid % 2, (L, y + a.end_w, True)))
+    if keys:
+        mx_key = mesh_xml_vf(kv, kf)
+        for j, yj in enumerate(joints):
+            for i, xc in enumerate(key_centers(a)):
+                objs.append((f"key_{j + 1}_{i + 1}", mx_key, 2, (xc, yj, False)))
     write_3mf(out / "bump_assembly.3mf", objs)
-    print(f"bump_assembly.3mf  조각 {len(objs)}개 조립 (무늬 간격 {a.asm_res}mm)")
+    print(f"bump_assembly.3mf  조각 {a.n_mid + 2}개" + (f" + 키 {n_keys}개" if keys else ""))
 
-    # 조립 확인용 STL: 무늬 없는 단순 버전
+    # 조립 확인용 STL: 무늬, 홈 없는 단순 버전
     g, a.groove = a.groove, 0.0
     mid, end = piece(a, "mid", 0.0, L), piece(a, "end", 0.0, L)
     a.groove = g
@@ -288,14 +416,6 @@ def main():
         y += a.mid_w
     asm += [tuple((L - p[0], y + a.end_w - p[1], p[2]) for p in t) for t in end]
     write_stl(out / "bump_assembly.stl", asm)
-
-    # 반쪽 (진행 방향을 가운데에서 자름)
-    h = L / 2.0
-    write_stl(out / "half" / "bump_mid_half.stl", piece(a, "mid", 0.0, h))
-    eh = piece(a, "end", 0.0, h)
-    write_stl(out / "half" / "bump_end_half.stl", eh)
-    write_stl(out / "half" / "bump_end_half_mirror.stl", mirror_y(eh, a.end_w))
-    print(f"half/  반쪽 {h:.0f} x (가운데 {a.mid_w:.0f} / 끝 {a.end_w:.0f})")
 
 
 if __name__ == "__main__":
