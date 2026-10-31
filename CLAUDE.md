@@ -80,7 +80,13 @@
 - URDF 질량 합은 1.66kg, 실물은 3.2kg (2026-10-31 확인). 원인: URDF 질량이 실측값이 아니라 CAD 부피 x 1.0 g/cm³(SolidWorks 기본 밀도)로 계산된 값.
   메시 부피로 역산하면 base_link, 다리 링크, lidar, imu가 전부 정확히 1.00 g/cm³ (예: base_link 425cm³ → 427g). 팔/그리퍼는 0.6~1.8로 섞여 있음.
   Hiwonder 공식 GitHub(Hiwonder/ROSpider, rospider_description)의 URDF도 같은 값이라 우리가 바꾼 게 아님.
-  서보(금속 기어), 배터리, 보드가 플라스틱 1.0 밀도로 들어가서 가볍게 나옴. 다리 링크 질량 비율은 실물과 다를 수 있음. 질량을 실물에 맞출지는 미정.
+  서보(금속 기어), 배터리, 보드가 플라스틱 1.0 밀도로 들어가서 가볍게 나옴.
+  추가로 end_XX(발끝) 6개는 tibla 메시를 같은 위치에 복제한 것이라 정강이 질량 32g x 6이 두 번 들어가 있었음.
+- 실물 질량 URDF (2026-10-31): `python3 scripts/make_mass_urdf.py` → rospider_mass.urdf (총 3.2kg).
+  end_XX 중복 제거 → 관절마다 서보 점질량(다리 HX-35H 52g x18, 팔 HTS-20H 58g x3 + HX-12H 36.3g x3) → 남은 0.51kg은 base_link(배터리/보드).
+  결과: 몸통 1.78 / 다리 가동부 1.05 / 팔+그리퍼+카메라 0.37 kg.
+  확인된 것: 서보 단품 무게(판매처 사양), 총 3.2kg(제품 사양). 추정: 팔 서보 배치, 다리 18개가 전부 HX-35H인지(제품 페이지 원문 미확인), 배터리/보드 위치(base_link 무게중심에 둠).
+  USD: `python scripts/import_urdf.py --urdf rospider_mass.urdf --out usd51/rospider_mass.usd`. Isaac에서 아직 안 돌려 봄. 무거워졌으니 기존 게인(KP 1.0, MAX_TORQUE 2.0)으로 서는지 확인 필요.
 
 ## 현재 진행
 - 5.1 환경 구축, URDF import, 뎁스 카메라 부착까지 완료.

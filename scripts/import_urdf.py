@@ -10,9 +10,17 @@ merge_fixed_joints는 꺼야 depth_cam_frame, end_effector_link 같은 고정 �
 import os
 import sys
 
+import argparse
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-URDF = os.path.join(ROOT, "rospider.urdf")
-OUT = os.path.join(ROOT, "usd51", "rospider.usd")
+_ap = argparse.ArgumentParser()
+# 실물 질량(3.2kg) 버전: --urdf rospider_mass.urdf --out usd51/rospider_mass.usd
+# (rospider_mass.urdf는 scripts/make_mass_urdf.py로 만든다)
+_ap.add_argument("--urdf", default=os.path.join(ROOT, "rospider.urdf"))
+_ap.add_argument("--out", default=os.path.join(ROOT, "usd51", "rospider.usd"))
+_args = _ap.parse_args()
+URDF = os.path.abspath(_args.urdf)
+OUT = os.path.abspath(_args.out)
 
 from isaacsim import SimulationApp
 
