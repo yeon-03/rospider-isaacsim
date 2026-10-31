@@ -1,8 +1,9 @@
-"""그레이팅 계단 MDF 받침 레이저 커팅 도면 (DXF + SVG + 미리보기 PNG).
+"""계단 MDF 받침 레이저 커팅 도면 (DXF + SVG + 미리보기 PNG).
 
-계단 전체(3MF 기준): 600(진행) x 1100(가로) x 240(높이), 단 4개 (150 x 60 씩).
-각 단 위쪽 30mm 는 3D 프린팅 그레이팅, 그 아래를 MDF 로 받친다.
-  그레이팅 바닥 높이 = 30, 90, 150, 210  -> MDF 디딤판 윗면이 이 높이
+계단 전체: 600(진행) x 1100(가로) x 240(높이), 단 4개.
+각 단은 3D 프린팅 블록 150 x 1100 x 60 (같은 파일 4번 출력).
+  1단 블록은 바닥에 바로 놓고, 2~4단 블록을 MDF 받침 위에 올린다.
+  MDF 받침: 단 3개, 디딤판 윗면 = 60, 120, 180 (1단 블록 뒤 x=150 부터 시작)
   옆판(세로, 진행 방향) 단 높이 = 위 값 - 두께 t
 
 구조 (격자 끼움, 접착제 없이 자리 잡힘):
@@ -10,7 +11,7 @@
   - 앞판(riser)     : 각 단 앞면 4장 + 뒷판 1장. 아래쪽에서 반만큼 홈 (옆판과 교차)
   - 디딤판(tread)   : 150 x 1100, 4장. 옆판/앞판 위에 올림 (그 위에 그레이팅)
 
-    python3 scripts/make_stair_mdf.py                 # 5mm MDF
+    python3 scripts/make_stair_mdf.py                 # 5mm MDF, 받침 3단 (60/120/180)
     python3 scripts/make_stair_mdf.py --t 3 --n_str 9
     python3 scripts/make_stair_mdf.py --fit 0.1       # 홈을 0.1mm 넓게 (헐렁하게)
 
@@ -116,24 +117,34 @@ def place(items, bed_w, bed_h, gap, margin):
             cs = cs.rotate(90)
         norm.append((name, cs))
     norm.sort(key=lambda it: -(it[1].bounds()[3] - it[1].bounds()[1]))
-    sheets, cur = [], []
-    x, y, row_h = margin, margin, 0.0
+    # 선반식 first-fit: 기존 시트의 선반에 들어가면 넣고, 아니면 새 선반, 아니면 새 시트
+    sheets = []                                            # [{"items": [], "shelves": [[y, h, x]], "top": y}]
     for name, cs in norm:
         b = cs.bounds()
         w, h = b[2] - b[0], b[3] - b[1]
         if w > bed_w - 2 * margin or h > bed_h - 2 * margin:
             raise SystemExit(f"{name} ({w:.0f} x {h:.0f}) 이 작업 영역보다 큼")
-        if x + w > bed_w - margin:
-            x, y, row_h = margin, y + row_h + gap, 0.0
-        if y + h > bed_h - margin and cur:
-            sheets.append(cur)
-            cur, x, y, row_h = [], margin, margin, 0.0
-        cur.append((name, polys(cs.translate((x - b[0], y - b[1])))))
-        x += w + gap
-        row_h = max(row_h, h)
-    if cur:
-        sheets.append(cur)
-    return sheets
+        spot = None
+        for sh in sheets:
+            for shelf in sh["shelves"]:
+                if h <= shelf[1] and shelf[2] + w <= bed_w - margin:
+                    spot = (sh, shelf)
+                    break
+            if spot is None and sh["top"] + h <= bed_h - margin:
+                shelf = [sh["top"], h, margin]
+                sh["shelves"].append(shelf)
+                sh["top"] += h + gap
+                spot = (sh, shelf)
+            if spot:
+                break
+        if spot is None:
+            sh = {"items": [], "shelves": [[margin, h, margin]], "top": margin + h + gap}
+            sheets.append(sh)
+            spot = (sh, sh["shelves"][0])
+        sh, shelf = spot
+        sh["items"].append((name, polys(cs.translate((shelf[2] - b[0], shelf[0] - b[1])))))
+        shelf[2] += w + gap
+    return [sh["items"] for sh in sheets]
 
 
 def write_dxf(path, sheet, bed_w, bed_h):
@@ -175,10 +186,10 @@ def main():
     ap.add_argument("--t", type=float, default=5.0, help="MDF 두께 mm (실제로 재서 넣을 것)")
     ap.add_argument("--fit", type=float, default=0.0, help="홈 폭 추가 mm (+면 헐렁, -면 빡빡). 레이저 커프 고려")
     ap.add_argument("--n_str", type=int, default=7, help="옆판 개수 (얇으면 늘릴 것)")
-    ap.add_argument("--steps", type=int, default=4)
+    ap.add_argument("--steps", type=int, default=3, help="MDF 받침 단 수")
     ap.add_argument("--tread", type=float, default=150.0, help="디딤판 깊이 mm")
     ap.add_argument("--rise", type=float, default=60.0, help="단 높이 mm")
-    ap.add_argument("--grate", type=float, default=30.0, help="프린팅 그레이팅 두께 mm")
+    ap.add_argument("--grate", type=float, default=0.0, help="받침 위에 올리는 프린팅 판 두께 mm (블록 통째로 올리면 0)")
     ap.add_argument("--width", type=float, default=1100.0)
     ap.add_argument("--bed", type=float, nargs=2, default=[1300.0, 900.0], help="레이저 작업 영역 mm")
     ap.add_argument("--gap", type=float, default=6.0, help="부품 사이 간격 mm")
@@ -196,7 +207,7 @@ def main():
             raise SystemExit(f"{name} 이 여러 조각으로 나뉨 ({len(cs.decompose())}개)")
     worst, support, size = check_assembly(a, risers, ys, S, R)
     print(f"MDF {a.t}mm, 옆판 {a.n_str}장 (간격 {(a.width - a.t) / (a.n_str - 1):.0f}mm)")
-    print(f"디딤판 윗면 높이: {[round(z, 1) for z in a.grate_bottom]} (+ 그레이팅 {a.grate} = {[a.rise * (k + 1) for k in range(a.steps)]})")
+    print(f"디딤판 윗면 높이: {[round(z, 1) for z in a.grate_bottom]}")
     print(f"조립 크기 {np.round(size, 1)}, 부품끼리 최대 겹침 {worst:.3f} mm3")
     print("디딤판 아래 받침 면적(mm2):", [round(v) for v in support])
 
