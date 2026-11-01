@@ -1,10 +1,11 @@
 """계단 한 단 블록 (3D 프린팅) STL 생성. 그레이팅 계단 모양.
 
-블록 150(진행) x 1100(가로) x 60(높이) 을 4번 쌓아 계단 4단 (1단은 바닥, 2~4단은 MDF 받침 위).
+블록 150(진행) x 1100(가로) x 30(높이) 4개를 MDF 받침(디딤판 윗면 30/90/150/210) 위에 올려 계단 4단 (꼭대기 60/120/180/240).
 예전 stairs_print.3mf 는 그레이팅을 진행 방향으로만 1/5 줄여 살 1mm / 깊이 30mm 였음 -> 약하고 발이 낄 수 있어 새로 만듦.
 
 모양 (그레이팅): 앞 모서리(nose) 꽉 채움 + 나머지는 살(bar) 격자 사이로 구멍이 depth 깊이까지 뚫림.
-  구멍 바닥에 얇은 판(floor_t)이 있고, 그 아래는 살만 바닥까지 내려감 (속이 빈 칸, 아래는 열림).
+  depth >= height 이면 구멍이 위아래로 뚫림 (기본. 구멍 바닥 = 아래 MDF 디딤판).
+  depth < height 이면 구멍 바닥에 얇은 판(floor_t)이 있고, 그 아래는 살만 바닥까지 내려감 (속이 빈 칸).
   -> 위에서 보면 깊은 그레이팅, 출력은 세로 벽 + 짧은 브리지(구멍 폭)라 서포트 없이 됨, 재료도 적음
   살 방향: 진행 방향 사이 살 bar_x (실제 그레이팅의 베어링 바), 가로 방향 사이 살 bar_y (크로스 바)
 가로 1100 은 베드에 안 들어가서 piece_w 폭 조각으로 나눔. 조각마다 홈 배치가 같아서 STL 하나를 여러 번 출력.
@@ -29,7 +30,7 @@ def parse_args(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--tread", type=float, default=150.0, help="진행 방향 깊이 mm")
     ap.add_argument("--width", type=float, default=1100.0, help="가로 mm")
-    ap.add_argument("--height", type=float, default=60.0, help="높이 mm")
+    ap.add_argument("--height", type=float, default=30.0, help="높이 mm (아래는 MDF 받침)")
     ap.add_argument("--depth", type=float, default=30.0, help="그레이팅 구멍 깊이 mm (윗면에서 구멍 바닥판까지)")
     ap.add_argument("--floor_t", type=float, default=2.0, help="구멍 바닥판 두께 mm")
     ap.add_argument("--bar_x", type=float, default=3.0, help="진행 방향으로 늘어선 구멍 사이 살 두께 mm")
@@ -64,13 +65,16 @@ def block(a, width):
     n = round(width / a.piece_w)
     body = m3.Manifold.cube((a.tread, width, a.height))
     rects, *_ = openings(a)
-    z_floor = a.height - a.depth                         # 구멍 바닥판 윗면
+    through = a.depth >= a.height                        # 위아래로 뚫린 그레이팅
+    z_floor = -1.0 if through else a.height - a.depth    # 구멍 바닥판 윗면
     cuts = []
     for k in range(n):
         for x0, x1, y0, y1 in rects:
-            top = m3.Manifold.cube((x1 - x0, y1 - y0, a.depth + 1.0)).translate((x0, y0 + k * a.piece_w, z_floor))
-            low = m3.Manifold.cube((x1 - x0, y1 - y0, z_floor - a.floor_t + 1.0)).translate((x0, y0 + k * a.piece_w, -1.0))
-            cuts += [top, low]
+            top = m3.Manifold.cube((x1 - x0, y1 - y0, a.height - z_floor + 1.0)).translate((x0, y0 + k * a.piece_w, z_floor))
+            cuts.append(top)
+            if not through:
+                low = m3.Manifold.cube((x1 - x0, y1 - y0, z_floor - a.floor_t + 1.0)).translate((x0, y0 + k * a.piece_w, -1.0))
+                cuts.append(low)
     body = body - m3.Manifold.batch_boolean(cuts, m3.OpType.Add)
     mm = body.to_mesh()
     return np.asarray(mm.vert_properties)[:, :3].astype(float), np.asarray(mm.tri_verts), body
@@ -101,7 +105,7 @@ def main(argv=None):
     Vf, Ff, full = block(a, a.width)
     write_stl(out / "stair_block_full.stl", Vf, Ff)
     print(f"블록 {a.tread:.0f} x {a.width:.0f} x {a.height:.0f}, 구멍 {ox:.1f} x {oy:.1f} 깊이 {a.depth}, "
-          f"살 {a.bar_x}/{a.bar_y}, 앞 모서리 {a.nose}, 바닥판 {a.floor_t}")
+          f"살 {a.bar_x}/{a.bar_y}, 앞 모서리 {a.nose}, " + ("위아래 관통" if a.depth >= a.height else f"바닥판 {a.floor_t}"))
     print(f"stair_block_piece.stl: {a.tread:.0f} x {a.piece_w:.0f} x {a.height:.0f}, 홈 {len(rects)}개, "
           f"블록 1개당 {round(n)}조각, 계단 4단이면 {4 * round(n)}조각")
     print(f"검사: 조각 {piece.status()}, 덩어리 {len(piece.decompose())}, 부피 {piece.volume() / 1000:.0f} cm3 / "
@@ -127,12 +131,13 @@ def main(argv=None):
         ax.set_title(f"grating stair block top: holes {ox:.1f} x {oy:.0f}, depth {a.depth}, bars {a.bar_x}/{a.bar_y}, nose {a.nose}")
         ax = axs[1]
         ax.add_patch(plt.Rectangle((0, 0), a.tread, a.height, fc="#3fa055", ec="k"))
-        zf = a.height - a.depth
+        zf = max(0.0, a.height - a.depth)
         n_x = len({r[0] for r in rects})
         for i in range(n_x):
             x0 = a.nose + i * (ox + a.bar_x)
             ax.add_patch(plt.Rectangle((x0, zf), ox, a.depth, fc="white", ec="k", lw=0.5))
-            ax.add_patch(plt.Rectangle((x0, 0), ox, zf - a.floor_t, fc="#dddddd", ec="k", lw=0.3))
+            if zf > 0:
+                ax.add_patch(plt.Rectangle((x0, 0), ox, zf - a.floor_t, fc="#dddddd", ec="k", lw=0.3))
         ax.set_xlim(-5, a.tread + 5)
         ax.set_ylim(-5, a.height + 5)
         ax.set_aspect("equal")

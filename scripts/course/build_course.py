@@ -7,7 +7,7 @@
     bump_full.3mf      과속방지턱 조립 (조각 7 + 나비 키 12, 바스켓 무늬 1.0mm 간격)
     pipes_full.stl     금속 파이프 지름 48.6 x 1000 두 개, 사이 100
     pit_full.3mf       구덩이 1100 x 500 x 50 (요철은 보기용으로 2mm 간격)
-    stairs_full.3mf    계단 600 x 1100 x 240 (make_stair_block_stl.py 블록 4개 + MDF 받침 상자)
+    stairs_full.3mf    계단 600 x 1100 x 240 (MDF 받침 30/90/150/210 + 그레이팅 블록 30 x 4)
     course_full.3mf    전체 코스: 바닥(아이소핑크 50 + 구덩이 자리 비움) 위에 장애물 배치
   시뮬레이션용 (무늬 없음)
     course_eval.stl    평가용 실물 코스 지형 윗면 (단위 m, z=0 이 올린 바닥 윗면)
@@ -158,14 +158,19 @@ def pit_full(fuzz_dist=2.0):
 
 
 def stairs_full():
-    """계단 4단: make_stair_block_stl.py 블록(150 x 1100 x 60)을 단마다 하나씩 쌓음 (2~4단 아래는 MDF 받침)."""
+    """계단 4단: MDF 받침(디딤판 윗면 30/90/150/210, 단순 상자로 표시) 위에
+    make_stair_block_stl.py 그레이팅 블록(150 x 1100 x 30) 4개."""
     import make_stair_block_stl as SB
     a = SB.parse_args([])
     V, F, _ = SB.block(a, a.width)
     V = V - [0.0, a.width / 2, 0.0]
-    objs = [(f"stair_block_{k + 1}", *transform(V, F, dx=a.tread * k, dz=a.height * k), "print") for k in range(4)]
-    for k in range(1, 4):   # MDF 받침 (단순 상자로 표시, 실제 구조는 make_stair_mdf.py)
-        objs.append((f"mdf_support_{k}", *cube(a.tread, a.width, a.height * k, a.tread * k, -a.width / 2), "mdf"))
+    rise = 60.0
+    objs = []
+    for k in range(4):
+        base = rise * (k + 1) - a.height
+        objs.append((f"stair_grating_{k + 1}", *transform(V, F, dx=a.tread * k, dz=base), "print"))
+    for k in range(4):   # MDF 받침: 단 k 아래 (실제 구조는 make_stair_mdf.py 격자 끼움)
+        objs.append((f"mdf_support_{k + 1}", *cube(a.tread, a.width, rise * (k + 1) - a.height, a.tread * k, -a.width / 2), "mdf"))
     return objs
 
 

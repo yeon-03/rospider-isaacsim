@@ -1,9 +1,8 @@
 """계단 MDF 받침 레이저 커팅 도면 (DXF + SVG + 미리보기 PNG).
 
 계단 전체: 600(진행) x 1100(가로) x 240(높이), 단 4개.
-각 단은 3D 프린팅 블록 150 x 1100 x 60 (같은 파일 4번 출력).
-  1단 블록은 바닥에 바로 놓고, 2~4단 블록을 MDF 받침 위에 올린다.
-  MDF 받침: 단 3개, 디딤판 윗면 = 60, 120, 180 (1단 블록 뒤 x=150 부터 시작)
+각 단 위쪽 30mm 는 3D 프린팅 그레이팅 블록 150 x 1100 x 30 (make_stair_block_stl.py, 같은 파일 4번).
+  MDF 받침: 단 4개, 디딤판 윗면 = 30, 90, 150, 210 -> 그레이팅 올리면 60, 120, 180, 240
   옆판(세로, 진행 방향) 단 높이 = 위 값 - 두께 t
 
 구조 (격자 끼움, 접착제 없이 자리 잡힘):
@@ -11,7 +10,7 @@
   - 앞판(riser)     : 각 단 앞면 4장 + 뒷판 1장. 아래쪽에서 반만큼 홈 (옆판과 교차)
   - 디딤판(tread)   : 150 x 1100, 4장. 옆판/앞판 위에 올림 (그 위에 그레이팅)
 
-    python3 scripts/make_stair_mdf.py                 # 5mm MDF, 받침 3단 (60/120/180)
+    python3 scripts/make_stair_mdf.py                 # 5mm MDF, 받침 4단 (30/90/150/210)
     python3 scripts/make_stair_mdf.py --t 3 --n_str 9
     python3 scripts/make_stair_mdf.py --fit 0.1       # 홈을 0.1mm 넓게 (헐렁하게)
 
@@ -186,10 +185,10 @@ def main():
     ap.add_argument("--t", type=float, default=5.0, help="MDF 두께 mm (실제로 재서 넣을 것)")
     ap.add_argument("--fit", type=float, default=0.0, help="홈 폭 추가 mm (+면 헐렁, -면 빡빡). 레이저 커프 고려")
     ap.add_argument("--n_str", type=int, default=7, help="옆판 개수 (얇으면 늘릴 것)")
-    ap.add_argument("--steps", type=int, default=3, help="MDF 받침 단 수")
+    ap.add_argument("--steps", type=int, default=4, help="MDF 받침 단 수")
     ap.add_argument("--tread", type=float, default=150.0, help="디딤판 깊이 mm")
     ap.add_argument("--rise", type=float, default=60.0, help="단 높이 mm")
-    ap.add_argument("--grate", type=float, default=0.0, help="받침 위에 올리는 프린팅 판 두께 mm (블록 통째로 올리면 0)")
+    ap.add_argument("--grate", type=float, default=30.0, help="받침 위에 올리는 프린팅 그레이팅 두께 mm")
     ap.add_argument("--width", type=float, default=1100.0)
     ap.add_argument("--bed", type=float, nargs=2, default=[1300.0, 900.0], help="레이저 작업 영역 mm")
     ap.add_argument("--gap", type=float, default=6.0, help="부품 사이 간격 mm")
