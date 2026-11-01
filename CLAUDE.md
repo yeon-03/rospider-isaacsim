@@ -37,6 +37,7 @@
 - 팔 5: joint1~joint5, 그리퍼 6: r_joint, l_joint, l_in/l_out/r_in/r_out_joint (mimic 가능성)
 - 링크 연결: base_footprint → base_link → link1 → link2 → link3 → link4 → link5 → end_effector_link
 - 뎁스 카메라: link4 → camera_connect_link → depth_cam_link → depth_cam_frame (팔에 붙어 있음)
+- 발끝: tibla_* 메시 끝이 반지름 9.0mm 구(지름 18mm), 중심 = end_* 링크 원점 (tibla 기준 xyz 0.11519 -0.0097 0.0012). 2026-11-01 Hiwonder/ROSpider 공개 메시(tibla_LF.STL)로 구 맞춤해서 확인. 실물 고무 캡 치수는 미확인.
 - USD prim 경로는 importer 버전마다 다름. 5.1 경로는 아래 "5.1 작업물" 참고.
 
 ## 실제 로봇 하드웨어 (Hiwonder ROSpider, 2026-10-07 제품 페이지/공식 위키 확인)

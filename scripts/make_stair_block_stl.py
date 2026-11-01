@@ -36,7 +36,7 @@ def parse_args(argv=None):
     ap.add_argument("--bar_y", type=float, default=4.0, help="가로 방향 구멍 사이 살 두께 mm (조각 경계는 반씩)")
     ap.add_argument("--nose", type=float, default=8.0, help="앞 모서리 꽉 채운 폭 mm (발이 제일 많이 닿는 곳)")
     ap.add_argument("--back", type=float, default=4.0, help="뒤쪽 벽 두께 mm")
-    ap.add_argument("--open_x", type=float, default=12.5, help="구멍 진행 방향 폭 목표 mm (발끝 지름보다 작게)")
+    ap.add_argument("--open_x", type=float, default=12.5, help="구멍 진행 방향 폭 목표 mm (발끝 지름 18mm보다 작게. 12.7이면 발끝이 약 2.6mm만 들어감)")
     ap.add_argument("--open_len", type=float, default=70.0, help="구멍 가로 길이 목표 mm (조각에 맞게 조정됨)")
     ap.add_argument("--piece_w", type=float, default=220.0, help="조각 가로 mm (width 를 나눠떨어지게)")
     ap.add_argument("--out", default="cad/stair")
