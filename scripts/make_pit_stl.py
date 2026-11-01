@@ -84,7 +84,7 @@ def grid(x0, x1, step, extra=()):
     return np.array(sorted(g))
 
 
-def main():
+def parse_args(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--width", type=float, default=1100.0, help="가로(코스 폭) mm")
     ap.add_argument("--length", type=float, default=500.0, help="진행 방향 mm")
@@ -98,9 +98,14 @@ def main():
     ap.add_argument("--bed", type=float, default=250.0, help="조각 최대 크기 mm")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", default="cad/pit")
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
     if 2 * (a.lip + a.ramp) > a.length:
         raise SystemExit("lip + ramp 가 진행 길이의 절반보다 김")
+    return a
+
+
+def main(argv=None):
+    a = parse_args(argv)
 
     half = a.length / 2.0
     ny = max(1, math.ceil(a.width / a.bed))

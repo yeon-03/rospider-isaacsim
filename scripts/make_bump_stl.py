@@ -351,7 +351,7 @@ def mirror_y_vf(V, F, w):
     return V, F[:, ::-1]
 
 
-def main():
+def parse_args(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--height", type=float, default=80.0, help="높이 mm")
     ap.add_argument("--length", type=float, default=400.0, help="진행 방향 길이 mm")
@@ -377,10 +377,15 @@ def main():
     ap.add_argument("--key_dx", type=float, default=80.0, help="키 위치: 가운데에서 앞뒤로 mm (2개)")
     ap.add_argument("--key_gap", type=float, default=0.3, help="키 틈 mm (한쪽). 빡빡하면 0.4")
     ap.add_argument("--out", default="cad/bump")
-    a = ap.parse_args()
+    a = ap.parse_args(argv)
     a.top = 0.3 * a.length if a.top is None else a.top
     a.corner_x = 0.17 * a.length if a.corner_x is None else a.corner_x
     a.corner_y = a.end_w - 25.0 if a.corner_y is None else a.corner_y
+    return a
+
+
+def main(argv=None):
+    a = parse_args(argv)
     keys = not a.no_keys
 
     out = Path(a.out)
