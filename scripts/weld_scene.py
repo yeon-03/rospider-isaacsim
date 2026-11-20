@@ -1,7 +1,7 @@
 """용접 장면: ㄴ자 판 + 용접선(seam_line) + 용접봉(weld_stick, weld_tip) (Isaac Sim 5.1 standalone)
 
 /World/WeldJoint 아래에 ㄴ자 판, 받침, 빨간 seam_line을 만들고,
-집게를 끄고, 로봇의 end_effector_link 아래에 인두기 모양 weld_stick과 weld_tip을 붙인다 (실행 중인 stage에만. USD 파일은 안 바뀜).
+로봇의 end_effector_link 아래에 weld_stick과 weld_tip을 붙인다 (실행 중인 stage에만. USD 파일은 안 바뀜).
 
 실행:
     source env_isaacsim51/bin/activate
@@ -32,20 +32,10 @@ SEAM_COLOR = (0.9, 0.05, 0.05)  # 빨강
 SEAM_START = (0.38, -0.20, 0.05)   # 가정: 높이 5cm
 SEAM_END = (0.38, 0.20, 0.05)      # 가정: 높이 5cm
 
-# 인두기 모양 용접봉 (weld_iron). 집게를 빼고 joint5 혼(link5)에 M3x10 나사로 붙인다. 공구 축은 link5 +z (= end_effector_link +z).
-# 혼 윗면은 원래 집게(gripper_link)가 붙던 자리: link5 기준 z 3.5mm = end_effector_link 기준 z -76.5mm (URDF gripper_joint, end_effector_joint)
-HORN_FACE_Z = -0.0765                # end_effector_link 기준 혼 윗면 z (m)
-# 혼 쪽부터 끝까지 (이름, 지름 m, 길이 m). 전체 길이 110mm (정해진 값). 지름은 가정 (3D 프린트로 안 부러질 정도)
-WELD_IRON_PARTS = (
-    ("nut", 0.020, 0.006),      # 혼(지름 약 19mm)을 덮는 너트 모양 받침
-    ("barrel", 0.012, 0.040),   # 굵은 원통
-    ("sleeve", 0.006, 0.050),   # 가는 관
-    ("tip", 0.006, 0.014),      # 뾰족한 끝 (원뿔, 밑면 지름 6mm)
-)
-WELD_IRON_LENGTH = 0.110
-WELD_TIP_OFFSET = (0.0, 0.0, 0.0335)   # end_effector_link 기준 weld_tip 위치 (m) = HORN_FACE_Z + 0.110
-# 집게 링크 (URDF 기준). 용접 장면에서는 꺼 둔다
-GRIPPER_LINKS = ("gripper_link", "r_link", "l_link", "l_in_link", "l_out_link", "r_in_link", "r_out_link")
+# 용접봉. end_effector_link의 +z(공구 축) 방향으로 붙는다.
+WELD_STICK_LENGTH = 0.10             # 가정: 막대 길이 (m)
+WELD_STICK_RADIUS = 0.003            # 가정: 막대 반지름 (m)
+WELD_TIP_OFFSET = (0.0, 0.0, 0.10)   # 가정: end_effector_link 기준 weld_tip 위치 (m). 방향도 가정
 # ------------------------------------------------
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -57,8 +47,7 @@ SPAWN_Z = 0.17
 ARM_POSE_DEG = {"joint1": 0.0, "joint2": -45.0, "joint3": -45.0, "joint4": -30.0, "joint5": 0.0}
 LEG_TAGS = ("_LF", "_LM", "_LR", "_RF", "_RM", "_RR")
 
-assert abs(sum(l for _, _, l in WELD_IRON_PARTS) - WELD_IRON_LENGTH) < 1e-9, "WELD_IRON_PARTS 길이 합이 110mm가 아님"
-assert abs(WELD_TIP_OFFSET[2] - (HORN_FACE_Z + WELD_IRON_LENGTH)) < 1e-9 and WELD_TIP_OFFSET[:2] == (0.0, 0.0), "WELD_TIP_OFFSET이 인두기 끝과 다름"
+assert abs(np.linalg.norm(WELD_TIP_OFFSET) - WELD_STICK_LENGTH) < 1e-9, "WELD_TIP_OFFSET 길이가 WELD_STICK_LENGTH와 다름"
 assert SEAM_START[0] == SEAM_END[0] and SEAM_START[2] == SEAM_END[2], "이 스크립트는 y 방향 수평 용접선만 만든다"
 assert abs(SEAM_END[1] - SEAM_START[1]) <= PLATE_LENGTH + 1e-9, "용접선이 판보다 김"
 
@@ -104,51 +93,20 @@ def build_weld_scene(stage):
     seam.CreateDisplayColorAttr([Gf.Vec3f(*SEAM_COLOR)])
 
 
-def remove_gripper(stage, robot_root):
-    """robot_root 아래 집게 링크와 그 링크에 붙은 관절을 끈다 (SetActive False). world.reset() 전에 부를 것. 반환: 끈 prim 경로"""
-    from pxr import Usd, UsdPhysics
-
-    links = [p for p in Usd.PrimRange(robot_root) if p.GetName() in GRIPPER_LINKS]
-    link_paths = [p.GetPath() for p in links]
-    joints = []
-    for p in Usd.PrimRange(robot_root):
-        if not p.IsA(UsdPhysics.Joint):
-            continue
-        j = UsdPhysics.Joint(p)
-        targets = list(j.GetBody0Rel().GetTargets()) + list(j.GetBody1Rel().GetTargets())
-        if any(t.HasPrefix(lp) for t in targets for lp in link_paths):
-            joints.append(p)
-    off = [p.GetPath().pathString for p in joints + links]
-    for path in off:
-        prim = stage.GetPrimAtPath(path)
-        if prim.IsValid():
-            prim.SetActive(False)
-    return off
-
-
 def attach_weld_stick(stage, ee_prim):
-    """집게를 끄고, end_effector_link 아래에 인두기 모양 weld_stick과 끝점 weld_tip을 붙인다.
-    보이기만 함 (충돌과 질량 없음). 반환: (stick 경로, tip 경로)"""
+    """end_effector_link 아래에 weld_stick, weld_tip을 붙인다 (보이기만 함. 충돌과 질량 없음). 반환: (stick 경로, tip 경로)"""
     from pxr import Gf, UsdGeom
 
-    off = remove_gripper(stage, ee_prim.GetParent())
-    print("[알림] 집게 끔:", [p.rsplit("/", 1)[-1] for p in off], flush=True)
     stick_path = ee_prim.GetPath().AppendChild("weld_stick").pathString
     tip_path = ee_prim.GetPath().AppendChild("weld_tip").pathString
-    UsdGeom.Xform.Define(stage, stick_path)
-    colors = {"nut": (0.75, 0.75, 0.78), "barrel": (0.85, 0.85, 0.88), "sleeve": (0.7, 0.7, 0.72), "tip": (0.55, 0.55, 0.58)}
-    z = HORN_FACE_Z
-    for name, dia, length in WELD_IRON_PARTS:
-        path = f"{stick_path}/{name}"
-        g = UsdGeom.Cone.Define(stage, path) if name == "tip" else UsdGeom.Cylinder.Define(stage, path)
-        g.CreateAxisAttr("Z")
-        g.CreateRadiusAttr(dia / 2.0)
-        g.CreateHeightAttr(length)
-        UsdGeom.Xformable(g).AddTranslateOp().Set(Gf.Vec3d(0.0, 0.0, z + length / 2.0))   # Cone은 +z가 뾰족한 쪽
-        g.CreateDisplayColorAttr([Gf.Vec3f(*colors[name])])
-        z += length
-    tip = UsdGeom.Sphere.Define(stage, tip_path)   # 끝점 표시 (지름 2mm)
-    tip.CreateRadiusAttr(0.001)
+    stick = UsdGeom.Cylinder.Define(stage, stick_path)
+    stick.CreateAxisAttr("Z")
+    stick.CreateRadiusAttr(WELD_STICK_RADIUS)
+    stick.CreateHeightAttr(WELD_STICK_LENGTH)
+    UsdGeom.Xformable(stick).AddTranslateOp().Set(Gf.Vec3d(*(np.array(WELD_TIP_OFFSET) / 2.0).tolist()))
+    stick.CreateDisplayColorAttr([Gf.Vec3f(0.8, 0.8, 0.85)])
+    tip = UsdGeom.Sphere.Define(stage, tip_path)
+    tip.CreateRadiusAttr(WELD_STICK_RADIUS * 1.5)
     UsdGeom.Xformable(tip).AddTranslateOp().Set(Gf.Vec3d(*WELD_TIP_OFFSET))
     tip.CreateDisplayColorAttr([Gf.Vec3f(1.0, 0.6, 0.0)])
     return stick_path, tip_path
@@ -257,7 +215,7 @@ def main():
         ctrl.apply_action(ArticulationAction(joint_positions=a * arm_goal, joint_indices=arm_idx))
         world.step(render=True)
 
-    ee_w, tip_w = world_pos(ee.GetPath().pathString), world_pos(TIP_PATH)
+    ee_w, tip_w, stick_w = world_pos(ee.GetPath().pathString), world_pos(TIP_PATH), world_pos(STICK_PATH)
     q = robot.get_joint_positions()
     print("WELD 용접선 높이:", SEAM_START[2], "m / 받침 높이:", round(SEAM_START[2] - PLATE_THICKNESS, 4), "m", flush=True)
     print("WELD weld_stick:", STICK_PATH, "/ weld_tip:", TIP_PATH, flush=True)
@@ -265,7 +223,8 @@ def main():
     print("WELD base pose:", [round(float(v), 4) for v in robot.get_world_pose()[0]], flush=True)
     print("WELD end_effector_link world:", np.round(ee_w, 4).tolist(), flush=True)
     print("WELD weld_tip world:", np.round(tip_w, 4).tolist(), "(팔 움직이기 전:", np.round(tip_before, 4).tolist(), ")", flush=True)
-    print("WELD end_effector_link → weld_tip 거리:", round(float(np.linalg.norm(tip_w - ee_w)), 4), "m (상수", round(float(np.linalg.norm(WELD_TIP_OFFSET)), 4), ")", flush=True)
+    print("WELD end_effector_link → weld_tip 거리:", round(float(np.linalg.norm(tip_w - ee_w)), 4), "m (상수", WELD_STICK_LENGTH, ")", flush=True)
+    print("WELD end_effector_link → weld_stick 중심 거리:", round(float(np.linalg.norm(stick_w - ee_w)), 4), "m", flush=True)
     seam_a, seam_b = np.array(SEAM_START), np.array(SEAM_END)
     u = (seam_b - seam_a) / np.linalg.norm(seam_b - seam_a)
     t = float(np.clip((tip_w - seam_a) @ u, 0.0, np.linalg.norm(seam_b - seam_a)))
