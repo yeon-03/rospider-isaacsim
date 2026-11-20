@@ -21,23 +21,23 @@ OUT = os.path.join(ROOT, "cad", "weld_iron.stl")
 TOTAL_LEN = 110.0        # 혼 윗면부터 끝까지 (정해진 값)
 # 받침(플랜지). 혼에 닿는 면
 FLANGE_D = 22.0          # 혼(19)보다 조금 크게
-FLANGE_H = 8.0           # 나사 머리 밑 두께 5.5 + 머리 자리 2.5. 나사 10mm = 5.5 + 혼 3.6 + 아래로 0.9 나옴
+FLANGE_H = 5.0           # 머리 자리 없이 머리는 윗면에 얹힘. 나사 10mm = 5 + 혼 3.6 + 아래로 1.4 나옴
 # 나사 구멍
 HOLE_PCD_R = 7.0         # 혼 구멍 반지름 위치
 HOLE_D = 3.4             # M3 통과 구멍 (3 + 여유 0.4)
-HEAD_D = 5.6             # 머리 자리 (5 + 여유 0.6)
-HEAD_DEPTH = 2.5         # 머리(2)가 묻히게
+HEAD_D = 5.0             # 나사 머리 지름 (자리는 안 팜. 몸통과 겹치는지 확인용)
+HEAD_DEPTH = 0.0         # 0이면 머리 자리 안 팜
 # 밑면 가운데 홈: 혼 고정 나사 머리가 걸리지 않게 (가정: 머리 지름 6 이하, 높이 2 이하)
 CENTER_RECESS_D = 7.0
 CENTER_RECESS_H = 2.5
-# 몸통 반지름 (r, z) 단면. 드라이버가 구멍 위로 똑바로 들어가야 해서 플랜지 위는 지름 9 이하
+# 몸통 반지름 (r, z) 단면. 나사 머리와 드라이버가 몸통에 안 닿게 플랜지 위는 지름 8
 PROFILE = [
     (0.0, 0.0),
     (FLANGE_D / 2, 0.0),
     (FLANGE_D / 2, FLANGE_H - 0.8),
     (FLANGE_D / 2 - 0.8, FLANGE_H),   # 모서리 모따기
-    (4.5, FLANGE_H),                  # 굵은 원통 지름 9
-    (4.5, 55.0),
+    (4.0, FLANGE_H),                  # 굵은 원통 지름 8
+    (4.0, 55.0),
     (2.5, 60.0),                      # 굵은 원통 → 가는 관
     (2.5, 96.0),                      # 가는 관 지름 5
     (0.5, TOTAL_LEN),                 # 끝 (지름 1, 프린트 가능한 굵기)
@@ -60,7 +60,8 @@ def build():
         a = k * np.pi / 2
         x, y = HOLE_PCD_R * np.cos(a), HOLE_PCD_R * np.sin(a)
         cuts.append(cyl(HOLE_D, FLANGE_H + 0.2, -0.1, x, y))
-        cuts.append(cyl(HEAD_D, HEAD_DEPTH + 0.1, FLANGE_H - HEAD_DEPTH, x, y))
+        if HEAD_DEPTH > 0:
+            cuts.append(cyl(HEAD_D, HEAD_DEPTH + 0.1, FLANGE_H - HEAD_DEPTH, x, y))
     return trimesh.boolean.difference([body] + cuts, engine="manifold")
 
 
@@ -69,12 +70,14 @@ def check(m):
     body_r_above = max(r for r, z in PROFILE if z > FLANGE_H)
     gap = HOLE_PCD_R - 1.5 - body_r_above
     head_edge = HOLE_PCD_R + HEAD_D / 2
+    head_gap = HOLE_PCD_R - HEAD_D / 2 - body_r_above
     under_head = FLANGE_H - HEAD_DEPTH
     print(f"부피 {m.volume / 1000:.2f} cm3, PLA(1.24 g/cm3) 100% 채움이면 {m.volume / 1000 * 1.24:.1f} g")
     print(f"크기 {np.round(m.extents, 2).tolist()} mm, watertight {m.is_watertight}")
-    print(f"드라이버(지름 3)와 몸통 간격 {gap:.1f} mm, 머리 자리 바깥 끝 반지름 {head_edge:.1f} / 플랜지 반지름 {FLANGE_D / 2}")
+    print(f"드라이버(지름 3)와 몸통 간격 {gap:.1f} mm, 나사 머리와 몸통 간격 {head_gap:.1f} mm")
+    print(f"나사 머리 바깥 끝 반지름 {head_edge:.1f} / 플랜지 윗면 평평한 곳 반지름 {FLANGE_D / 2 - 0.8}")
     print(f"나사 머리 밑 플랜지 {under_head} mm + 혼 3.6 mm → 10 mm 나사가 혼 밑으로 {10 - under_head - 3.6:.1f} mm 나옴")
-    assert gap > 0 and head_edge < FLANGE_D / 2
+    assert gap > 0 and head_gap > 0 and head_edge < FLANGE_D / 2 - 0.8
 
 
 def preview(m, path):
