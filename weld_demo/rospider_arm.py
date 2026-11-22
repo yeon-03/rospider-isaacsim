@@ -128,16 +128,19 @@ class Arm(Node):
         out = {}
         with self._lock:
             for i in ids:   # one servo per request; never ask for torque state (crashes the Hiwonder node)
-                req = GetBusServoState.Request()
-                req.cmd = [GetBusServoCmd(id=i, get_position=1)]
-                fut = self.get_cli.call_async(req)
-                end = time.monotonic() + 2
-                while not fut.done() and time.monotonic() < end:
-                    time.sleep(0.002)
-                res = fut.result() if fut.done() else None
-                if res is None or not res.state or not res.state[0].position:
+                for _ in range(3):  # the bus is shared with position commands: a reply is sometimes lost
+                    req = GetBusServoState.Request()
+                    req.cmd = [GetBusServoCmd(id=i, get_position=1)]
+                    fut = self.get_cli.call_async(req)
+                    end = time.monotonic() + 1
+                    while not fut.done() and time.monotonic() < end:
+                        time.sleep(0.002)
+                    res = fut.result() if fut.done() else None
+                    if res is not None and res.state and res.state[0].position:
+                        out[i] = res.state[0].position[0]
+                        break
+                else:
                     raise RuntimeError(f'servo {i} did not answer')
-                out[i] = res.state[0].position[0]
         return out
 
     def move(self, pulses, duration):
