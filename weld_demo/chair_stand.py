@@ -13,6 +13,8 @@
                  바깥 아랫면은 서포트 필요(트리 서포트, 베드에서만).
                  소켓마다 육각 볼트 머리 모양 돌기가 있고, 가운데 Ø3.3 구멍에 M4 볼트를 박으면
                  파이프를 실제로 조여 고정한다(접착제만 써도 됨).
+  - lip_clip.stl : 앞 턱. 좌판 앞 가로 파이프에 아래에서 딸깍 끼우면 판 앞 모서리 앞에 턱이 서서
+                 판이 앞으로 미끄러지거나 넘어오지 않는다. 옆으로 눕혀 출력(서포트 없음).
 단위 mm. 좌표: x 판 길이 방향, y 0 = 판 앞 모서리 → + 가 벽 쪽(뒤), z 위.
 
   pip install manifold3d trimesh matplotlib numba
@@ -177,6 +179,22 @@ class Stand:
         lo = (self.a.flange + self.rc - 1.0 + self.rc) if p in self.feet else self.rc
         return D - lo - self.rc - 1.0, lo + 0.5
 
+    def lip_clip(self):
+        """앞 턱: 좌판 앞 가로 파이프에 아래에서 끼우는 C 클립 + 판 앞 모서리 앞에 서는 턱.
+        단면(y, z; 파이프 중심 원점)을 x 로 --lip-w 만큼 뽑은 모양이라 옆으로 눕혀 서포트 없이 출력."""
+        a, r = self.a, self.r
+        ri, ro = r + a.fit, r + a.wall - 0.8                      # 바깥이 판 바닥(=Ro)보다 낮게
+        z_plate = self.y_front                                    # 파이프 중심 ~ 판 바닥 (= Ro)
+        y_in = -self.y_front - a.clearance                        # 턱 안쪽 면: 판 앞 모서리 - 유격
+        t = a.lip_t
+        cs = CrossSection.circle(ro, SEG) - CrossSection.circle(ri, SEG)
+        half = a.snap / 2                                         # 아래 열린 폭 (파이프보다 좁아서 딸깍 끼워짐)
+        cs = cs - CrossSection.square([2 * half, ro + 1]).translate([-half, -ro - 1])
+        cs = cs + CrossSection.square([-y_in + t - ri * 0.6, 8]).translate([y_in - t, -4])     # 다리
+        cs = cs + CrossSection.square([t, z_plate + a.lip_h + 4]).translate([y_in - t, -4])   # 턱
+        cs = cs - CrossSection.circle(ri, SEG)
+        return Manifold.extrude(cs, a.lip_w)
+
     def pipe(self, L):
         r, ri = self.r, self.r - self.a.pipe_wall
         return Manifold.cylinder(L, r, r, SEG) - Manifold.cylinder(L + 2, ri, ri, SEG).translate([0, 0, -1])
@@ -289,6 +307,10 @@ def main():
     ap.add_argument('--socket', type=float, default=12.0, help='소켓 깊이 (mm)')
     ap.add_argument('--fit', type=float, default=0.25, help='소켓 반지름 여유 (mm). 헐거우면 줄이고 빡빡하면 늘릴 것')
     ap.add_argument('--flange', type=float, default=5.0, help='바닥 플랜지 두께 (mm)')
+    ap.add_argument('--lip-h', type=float, default=10.0, help='앞 턱이 판 바닥보다 높은 정도 (mm)')
+    ap.add_argument('--lip-t', type=float, default=5.0, help='앞 턱 두께 (mm)')
+    ap.add_argument('--lip-w', type=float, default=30.0, help='앞 턱 폭 (mm)')
+    ap.add_argument('--snap', type=float, default=19.0, help='클립 아래 열린 폭 (mm). 파이프 지름보다 작아야 딸깍 끼워짐')
     ap.add_argument('--bays', type=int, default=3, help='칸 수 (프레임은 칸+1 개)')
     ap.add_argument('-o', '--out', default='chair_stand')
     a = ap.parse_args()
@@ -340,8 +362,23 @@ def main():
         if L > BED:
             raise SystemExit(f'{name} 가 베드보다 김. --bays 를 늘릴 것')
 
+    # 앞 턱 클립: 칸마다 2 개, 좌판 앞 가로 파이프 위
+    clip = S.lip_clip()
+    tm = to_tm(clip); tm.export(os.path.join(a.out, 'lip_clip.stl'))
+    e = tm.bounds[1] - tm.bounds[0]
+    n_clip = 2 * a.bays
+    print(f'{"lip_clip.stl":36s} x{n_clip:<3d} {e[0]:5.1f} x {e[1]:5.1f} x {e[2]:5.1f}  watertight={tm.is_watertight}  (옆으로 눕혀 출력)')
+    R = np.array([[0, 0, 1.0], [1, 0, 0], [0, 1, 0]])               # 로컬 x,y,z -> 월드 y,z,x
+    asm_clip = []
+    for i in range(a.bays):
+        x0, x1 = S.xs[i], S.xs[i + 1]
+        for f in (0.3, 0.7):
+            xc = x0 + (x1 - x0) * f - a.lip_w / 2
+            asm_clip.append(to_tm(place(clip, R, (xc, S.y_front, S.z_seat))))
+    stand_c = trimesh.util.concatenate(asm_clip)
+
     stand_f, stand_p = trimesh.util.concatenate(asm_fit), trimesh.util.concatenate(asm_pipe)
-    allm = trimesh.util.concatenate([stand_f, stand_p])
+    allm = trimesh.util.concatenate([stand_f, stand_p, stand_c])
     allm.export(os.path.join(a.out, 'assembly.stl'))
 
     # 판과 겹침 / 얹히는 높이 / 유격 확인 (꼭짓점 기준)
@@ -352,16 +389,20 @@ def main():
     gap_back = v[behind, 1].min() - a.depth
     ends = (v[:, 1] > 0) & (v[:, 1] < a.depth) & (v[:, 2] > a.seat + 1)
     gap_end = np.abs(v[ends, 0]).min() - a.length / 2
+    cv = stand_c.vertices
+    gap_front = -cv[cv[:, 2] > a.seat, 1].max()
+    print(f'앞 턱: 판 앞 모서리와 유격 {gap_front:.2f} mm, 판 바닥보다 {cv[:, 2].max() - a.seat:.1f} mm 높음')
     print(f'판 아래 받침 최고점 z={top:.2f} (판 바닥 {a.seat:.0f}), 벽 뒤 유격 {gap_back:.2f}, 양 끝 유격 {gap_end:.2f} mm')
 
     plate = plate_mesh(a)
     for tag, el, az in (('front', 20, -65), ('side', 4, 0)):
-        render([(stand_p, '#2b2b2b', 1.0), (stand_f, '#c9ced4', 1.0), (plate, '#d08a3a', 0.5)],
+        render([(stand_p, '#2b2b2b', 1.0), (stand_f, '#c9ced4', 1.0), (stand_c, '#f2b705', 1.0), (plate, '#d08a3a', 0.5)],
                os.path.join(a.out, f'preview_{tag}.png'), el, az)
-    corner = np.array([S.xs[0], S.y_front, S.z_seat])
+    corner = np.array([S.xs[0] + 50, S.y_front, S.z_seat])
     sel = lambda tm: np.any(np.all(np.abs(tm.vertices - corner) < 60, axis=1))  # noqa: E731
     render([(trimesh.util.concatenate([t for t in asm_pipe if sel(t)]), '#2b2b2b', 1.0),
-            (trimesh.util.concatenate([t for t in asm_fit if sel(t)]), '#c9ced4', 1.0)],
+            (trimesh.util.concatenate([t for t in asm_fit if sel(t)]), '#c9ced4', 1.0),
+            (trimesh.util.concatenate(asm_clip[:1]), '#f2b705', 1.0)],
            os.path.join(a.out, 'preview_joint.png'), 25, -55, zoom=0.75, size=(6, 6))
     e = allm.bounds[1] - allm.bounds[0]
     print(f'조립 크기 {e[0]:.0f} x {e[1]:.0f} x {e[2]:.0f} mm')
