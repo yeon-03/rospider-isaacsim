@@ -1,0 +1,22 @@
+부품                                 개수  크기 (mm)
+fit_01_foot_pz.stl                   x8    58.0 x  58.0 x  40.0  watertight=True
+fit_02_tee_pxpzmz.stl                x4    43.5 x  35.3 x  48.0  watertight=True
+fit_03_tee_pxpzmz.stl                x4    43.5 x  35.3 x  48.0  watertight=True
+fit_04_cap_mz.stl                    x4    35.3 x  31.6 x  39.0  watertight=True
+fit_05_5way_pxpzmxmymz.stl           x2    48.0 x  43.5 x  48.0  watertight=True
+fit_06_cross_pxpzmymz.stl            x2    43.5 x  43.5 x  48.0  watertight=True
+fit_07_cross_pxpzmymz.stl            x2    43.5 x  43.5 x  48.0  watertight=True
+fit_08_cross_pxmxmymz.stl            x2    48.0 x  43.5 x  39.8  watertight=True
+fit_09_tee_pxmxmz.stl                x2    48.0 x  35.3 x  39.8  watertight=True
+fit_10_tee_pxpzmx.stl                x2    48.0 x  35.3 x  43.5  watertight=True
+fit_11_elbow_pxmz.stl                x1    39.8 x  35.3 x  39.8  watertight=True
+fit_12_elbow_pxmz.stl                x1    39.8 x  35.3 x  39.8  watertight=True
+pipe_009.0.stl                       x8   Ø22 x 9.0
+pipe_030.0.stl                       x4   Ø22 x 30.0
+pipe_038.0.stl                       x4   Ø22 x 38.0
+pipe_039.2.stl                       x8   Ø22 x 39.2
+pipe_075.0.stl                       x4   Ø22 x 75.0
+pipe_101.0.stl                       x6   Ø22 x 101.0
+pipe_189.2.stl                       x9   Ø22 x 189.2
+판 아래 받침 최고점 z=130.00 (판 바닥 130), 벽 뒤 유격 3.00, 양 끝 유격 3.00 mm
+조립 크기 701 x 184 x 230 mm
