@@ -77,6 +77,12 @@ class Stand:
         yf = self.y_front = Ro
         yb = self.y_post = a.depth + c + Ro
         ys = (yf + yb) / 2                                 # 바깥 프레임 뒤쪽 옆 막이 위치
+        # 파이프 길이 종류를 줄이려고 아랫대 높이와 옆 막이 높이를 좌판 옆대 반 토막과 같은 간격으로 맞춤
+        half_rail = (yb - yf) / 2
+        if a.low is None:
+            a.low = zs - half_rail
+        if a.stop is None:
+            a.stop = half_rail
         zl, zt = a.low, a.seat + a.back - Ro
         zcap = zs + a.stop
         self.foot_z = a.flange                             # 바닥 플랜지 위 소켓 시작
@@ -122,21 +128,29 @@ class Stand:
         out_y = '-y' if node[1] < self.center[1] else '+y'
         out_x = '-x' if node[0] < self.center[0] else '+x'
         for p in [out_y, '-z', out_x, NEG[out_x], NEG[out_y], '+z']:
-            if p[1] == s[1] or p in outs:
-                continue
-            if p == '+z' and (node in self.seat_nodes or node in self.caps):
-                continue
-            if p == '-y' and out_y == '+y':                 # 등받이 앞 = 판 벽 쪽
-                continue
-            if node in self.feet and p == '-z':
-                continue
-            if node in self.caps and p == '-z':
-                continue
-            return p
+            if self.boss_ok(node, s, p):
+                return p
         return None
 
-    def fitting(self, node):
-        """node 를 원점으로 한 피팅. 반환: (Manifold, 종류 이름)."""
+    def boss_ok(self, node, s, p):
+        """돌기 방향 p 가 이 자리에서 괜찮은지: 다른 출구, 판이 얹히는 윗면, 판 벽 쪽, 바닥은 안 됨."""
+        if p is None:
+            return True
+        if p[1] == s[1] or p in self.nodes[node]:
+            return False
+        if p == '+z' and (node in self.seat_nodes or node in self.caps):
+            return False
+        if p == '-y' and node[1] > self.center[1] and node[2] >= self.z_seat:   # 등받이 앞 = 판 벽 쪽
+            return False
+        if p == '-z' and (node in self.feet or node in self.caps):
+            return False
+        inward = '+x' if node[0] < self.center[0] else '-x'
+        if p == inward and abs(abs(node[0]) - abs(self.xs[0])) < 1e-6 and (s == '+z' or node in self.caps):
+            return False                                    # 옆 막이 기둥에서 판 끝 쪽
+        return True
+
+    def fitting(self, node, boss=None):
+        """node 를 원점으로 한 피팅. boss: {소켓: 돌기 방향} (없으면 boss_dir). 반환: (Manifold, 종류 이름)."""
         a, r, Rf, rc, E = self.a, self.r, self.Rf, self.rc, self.E
         socks = sorted(self.nodes[node])
         rb = r + a.fit
@@ -148,7 +162,7 @@ class Stand:
             body += cyl_along(d, Rf, 0, E)
             body += cyl_along(d, Rf + 0.8, E - 2.5, E)                 # 소켓 끝 테두리
             holes.append(teardrop_along(d, rb, rc, E + 1))
-            p = self.boss_dir(node, s)
+            p = boss[s] if boss is not None else self.boss_dir(node, s)
             if p is not None:                                         # 육각 볼트 머리 돌기 + M4 구멍
                 at = np.array(d, float) * (rc + self.sock / 2)
                 body += cyl_along(AX[p], 5.0, 0, Rf + 2.0, at, 32)
@@ -247,7 +261,7 @@ def _raster():
     return rast
 
 
-def render(meshes, path, elev, azim, zoom=0.62, size=(9, 7), ss=2):
+def render(meshes, path, elev, azim, zoom=0.62, size=(9, 7), ss=2, labels=None, center=None):
     """정사영 z-버퍼 렌더 (반투명은 맨 위 한 겹만). meshes: [(trimesh, 색, alpha)]"""
     import matplotlib
     import matplotlib.pyplot as plt
@@ -259,6 +273,8 @@ def render(meshes, path, elev, azim, zoom=0.62, size=(9, 7), ss=2):
     up = np.cross(view, right)
     lo = np.min([m.bounds[0] for m, _, _ in meshes], axis=0); hi = np.max([m.bounds[1] for m, _, _ in meshes], axis=0)
     c, s = (lo + hi) / 2, (hi - lo).max() / 2 * zoom
+    if center is not None:
+        c = np.asarray(center, float)
     scale = min(W, H) / (2 * s) / 1.25
     light = np.array([0.35, -0.55, 0.75]); light /= np.linalg.norm(light)
 
@@ -288,7 +304,20 @@ def render(meshes, path, elev, azim, zoom=0.62, size=(9, 7), ss=2):
             mask = tz < zb
             img[mask] = img[mask] * (1 - m[2]) + timg[mask] * m[2]
     img = img.reshape(H // ss, ss, W // ss, ss, 3).mean((1, 3))
-    plt.imsave(path, np.clip(img, 0, 1))
+    if not labels:
+        plt.imsave(path, np.clip(img, 0, 1))
+        return
+    fig = plt.figure(figsize=size, dpi=130)
+    ax = fig.add_axes([0, 0, 1, 1]); ax.imshow(np.clip(img, 0, 1)); ax.set_axis_off()
+    for pt, text, color in labels:
+        v = np.asarray(pt, float) - c
+        u, w = (W / 2 + (v @ right) * scale) / ss, (H / 2 - (v @ up) * scale) / ss
+        py, px = int(w * ss), int(u * ss)
+        if 0 <= py < H and 0 <= px < W and -(v @ view) > zb[py, px] + 2.5 * 22:   # 다른 부품 뒤에 가려진 자리는 생략
+            continue
+        ax.text(u, w, text, ha='center', va='center', fontsize=9, fontweight='bold', color='white',
+                bbox=dict(boxstyle='round,pad=0.2', fc=color, ec='none', alpha=0.9))
+    fig.savefig(path); plt.close(fig)
 
 
 def main():
@@ -299,8 +328,8 @@ def main():
     ap.add_argument('--clearance', type=float, default=3.0, help='판과 받침대 사이 유격 (mm)')
     ap.add_argument('--seat', type=float, default=130.0, help='바닥 ~ 판 바닥면 높이 (mm)')
     ap.add_argument('--back', type=float, default=100.0, help='판 바닥면 ~ 등받이 맨 위 (mm)')
-    ap.add_argument('--low', type=float, default=50.0, help='아랫대 중심 높이 (mm)')
-    ap.add_argument('--stop', type=float, default=55.0, help='옆 막이 기둥 높이(좌판 노드 ~ 캡 노드, mm)')
+    ap.add_argument('--low', type=float, default=None, help='아랫대 중심 높이 (mm). 기본: 파이프 길이가 겹치게 자동')
+    ap.add_argument('--stop', type=float, default=None, help='옆 막이 기둥 높이(좌판 노드 ~ 캡 노드, mm). 기본: 자동')
     ap.add_argument('--pipe', type=float, default=22.0, help='파이프 바깥지름 (mm)')
     ap.add_argument('--pipe-wall', type=float, default=3.0, help='파이프 두께 (mm)')
     ap.add_argument('--wall', type=float, default=4.0, help='피팅 소켓 두께 (mm)')
@@ -318,56 +347,97 @@ def main():
     S = Stand(a)
     os.makedirs(a.out, exist_ok=True)
     for f in os.listdir(a.out):
-        if f.startswith(('pipe_', 'fit_', 'frame_', 'tube')) and f.endswith('.stl'):
+        if f.endswith('.stl') or f in ('parts.txt', 'chair_stand_stl.zip'):
             os.remove(os.path.join(a.out, f))
 
     # 피팅: 출구 + 돌기 방향이 같으면 같은 부품
-    # z 축으로 90도씩 돌려서 같아지는 피팅도 같은 부품으로 친다
-    ROTZ = {'+x': '+y', '+y': '-x', '-x': '-y', '-y': '+x', '+z': '+z', '-z': '-z', 'None': 'None'}
+    # z 축으로 90도씩 돌려서 출구가 같아지는 피팅은 같은 부품. 볼트 돌기는 그 부품이 들어가는 모든 자리에서
+    # 괜찮은 방향 하나로 맞춘다.
+    ROTZ = {'+x': '+y', '+y': '-x', '-x': '-y', '-y': '+x', '+z': '+z', '-z': '-z'}
+    INV = {v: k for k, v in ROTZ.items()}
+
+    def rot(d, k, table):
+        for _ in range(k):
+            d = table[d]
+        return d
+
     groups = defaultdict(list)
     for n in S.nodes:
-        pairs = [(s, str(S.boss_dir(n, s))) for s in S.nodes[n]]
-        cands = []
-        for k in range(4):
-            cands.append((tuple(sorted(pairs)), k))
-            pairs = [(ROTZ[s], ROTZ[b]) for s, b in pairs]
+        cands = [(tuple(sorted(rot(o, k, ROTZ) for o in S.nodes[n])), k) for k in range(4)]
         canon, k = min(cands)
         groups[(canon, n in S.feet, n in S.caps)].append((n, k))
+
+    def where(n):
+        x, y, z = n
+        side = '바깥' if abs(abs(x) - S.xs[-1]) < 1e-6 else '안쪽'
+        if n in S.caps:
+            return f'{side} 옆 막이 기둥 위'
+        col = '앞다리' if abs(y - S.y_front) < 1e-6 else ('뒷다리' if abs(y - S.y_post) < 1e-6 else '좌판 옆대 가운데')
+        lvl = '바닥' if z == 0 else ('아랫대' if abs(z - a.low) < 1e-6 else ('좌판' if abs(z - S.z_seat) < 1e-6 else '등받이 맨 위'))
+        return f'{side} 프레임 {col} {lvl}'
+
+    KIND = {'foot': '바닥 플랜지', 'cap': '캡', 'elbow': 'ㄱ자 엘보', 'tee': 'T자 티', 'cross': '4구 크로스', '5way': '5구'}
     asm_fit, asm_pipe = [], []
-    print('부품                                 개수  크기 (mm)')
+    plist = []
+    labels = []
+    letters = 'ABCDEFGHIJKLMNOP'
     for i, (key, ns) in enumerate(sorted(groups.items(), key=lambda kv: (-len(kv[1]), kv[0]))):
+        canon = key[0]
+        boss = {}
+        for c in canon:
+            boss[c] = None
+            for p in ['-y', '-z', '+x', '-x', '+y']:
+                if all(S.boss_ok(n, rot(c, k, INV), rot(p, k, INV)) for n, k in ns):
+                    boss[c] = p
+                    break
         n0, k0 = ns[0]
-        m, kind = S.fitting(n0)
+        m, kind = S.fitting(n0, {rot(c, k0, INV): (rot(p, k0, INV) if p else None) for c, p in boss.items()})
         m = m.rotate([0, 0, 90 * k0])                       # 기준 자세(canon)로 돌림
         tm = to_tm(m)
-        name = f'fit_{i + 1:02d}_{kind}_{"".join(o.replace("+", "p").replace("-", "m") for o, _ in key[0])}.stl'
+        name = f'{letters[i]}_{kind}.stl'
         out = tm.copy(); out.apply_translation(-out.bounds[0]); out.export(os.path.join(a.out, name))
         e = tm.bounds[1] - tm.bounds[0]
-        print(f'{name:36s} x{len(ns):<3d} {e[0]:5.1f} x {e[1]:5.1f} x {e[2]:5.1f}  watertight={tm.is_watertight}')
+        if not tm.is_watertight:
+            raise SystemExit(f'{name} 메시가 닫혀 있지 않음')
+        spots = sorted({where(n) for n, _ in ns})
+        plist.append((name, len(ns), KIND.get(kind, kind), ', '.join(spots)))
+        for n, _ in ns:
+            labels.append((n, letters[i], '#c0392b'))
         for n, k in ns:
             t = to_tm(m.rotate([0, 0, -90 * k])); t.apply_translation(n); asm_fit.append(t)
 
     lens = defaultdict(int)
+    pipe_where = defaultdict(set)
+    pipe_mid = []
     for p, q in S.edges:
         L, s0 = S.pipe_span(p, q)
         if L < 5:
             raise SystemExit(f'{p}->{q} 파이프가 너무 짧음({L:.1f} mm). 높이/깊이 값을 늘릴 것')
         lens[round(L, 1)] += 1
+        d0 = int(np.argmax(np.abs(np.subtract(q, p))))
+        pipe_where[round(L, 1)].add(['가로', '앞뒤', '세로'][d0])
         d = np.subtract(q, p) / np.linalg.norm(np.subtract(q, p))
         asm_pipe.append(to_tm(place(S.pipe(L).translate([0, 0, s0]), frame_to(d), p)))
-    for L, n in sorted(lens.items()):
-        name = f'pipe_{L:05.1f}.stl'
+        pipe_mid.append(((np.add(p, q) / 2), round(L, 1)))
+    for j, (L, n) in enumerate(sorted(lens.items(), key=lambda kv: -kv[0])):
+        name = f'P{j + 1}_pipe_{L:.0f}mm.stl'
         to_tm(S.pipe(L)).export(os.path.join(a.out, name))
-        print(f'{name:36s} x{n:<3d} Ø{a.pipe:.0f} x {L:.1f}')
+        plist.append((name, n, f'파이프 Ø{a.pipe:.0f} x {L:.1f}', '/'.join(sorted(pipe_where[L])) + ' 방향'))
+        labels += [(m, f'P{j + 1}', '#1f4e79') for m, LL in pipe_mid if LL == L]
         if L > BED:
             raise SystemExit(f'{name} 가 베드보다 김. --bays 를 늘릴 것')
 
     # 앞 턱 클립: 칸마다 2 개, 좌판 앞 가로 파이프 위
     clip = S.lip_clip()
-    tm = to_tm(clip); tm.export(os.path.join(a.out, 'lip_clip.stl'))
-    e = tm.bounds[1] - tm.bounds[0]
-    n_clip = 2 * a.bays
-    print(f'{"lip_clip.stl":36s} x{n_clip:<3d} {e[0]:5.1f} x {e[1]:5.1f} x {e[2]:5.1f}  watertight={tm.is_watertight}  (옆으로 눕혀 출력)')
+    tm = to_tm(clip); tm.export(os.path.join(a.out, 'T_lip_clip.stl'))
+    plist.append(('T_lip_clip.stl', 2 * a.bays, '앞 턱 클립', '좌판 앞 가로 파이프 (칸마다 2 개)'))
+    with open(os.path.join(a.out, 'print_list.txt'), 'w') as f:
+        f.write('파일 | 개수 | 종류 | 들어가는 자리\n')
+        for row in plist:
+            f.write(' | '.join(str(x) for x in row) + '\n')
+        f.write(f'합계 {sum(r[1] for r in plist)} 개\n')
+    for row in plist:
+        print(f'{row[0]:24s} x{row[1]:<3d} {row[2]:16s} {row[3]}')
     R = np.array([[0, 0, 1.0], [1, 0, 0], [0, 1, 0]])               # 로컬 x,y,z -> 월드 y,z,x
     asm_clip = []
     for i in range(a.bays):
@@ -398,6 +468,13 @@ def main():
     for tag, el, az in (('front', 20, -65), ('side', 4, 0)):
         render([(stand_p, '#2b2b2b', 1.0), (stand_f, '#c9ced4', 1.0), (stand_c, '#f2b705', 1.0), (plate, '#d08a3a', 0.5)],
                os.path.join(a.out, f'preview_{tag}.png'), el, az)
+    # 조립 안내 그림: 왼쪽 두 프레임과 첫 칸에 부품 이름표
+    x_lim = S.xs[1] + 1
+    lab = [(p, t, c) for p, t, c in labels if p[0] <= x_lim]
+    lab += [((S.xs[0] + (S.xs[1] - S.xs[0]) * 0.3, S.y_front - 20, a.seat + 5), 'T', '#b7950b')]
+    render([(stand_p, '#2b2b2b', 1.0), (stand_f, '#c9ced4', 1.0), (stand_c, '#f2b705', 1.0)],
+           os.path.join(a.out, 'assembly_guide.png'), 22, -60, zoom=0.42, size=(10, 8), labels=lab,
+           center=((S.xs[0] + S.xs[1]) / 2, S.y_post / 2, 110))
     corner = np.array([S.xs[0] + 50, S.y_front, S.z_seat])
     sel = lambda tm: np.any(np.all(np.abs(tm.vertices - corner) < 60, axis=1))  # noqa: E731
     render([(trimesh.util.concatenate([t for t in asm_pipe if sel(t)]), '#2b2b2b', 1.0),
