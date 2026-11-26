@@ -77,15 +77,18 @@ class Stand:
         yf = self.y_front = Ro
         yb = self.y_post = a.depth + c + Ro
         ys = (yf + yb) / 2                                 # 바깥 프레임 뒤쪽 옆 막이 위치
-        # 파이프 길이 종류를 줄이려고 아랫대 높이와 옆 막이 높이를 좌판 옆대 반 토막과 같은 간격으로 맞춤
+        # 아랫대는 바닥 플랜지 피팅의 옆 소켓으로 바로 잇는다(썰매 모양). 다리 중간에 피팅을 하나 더 넣으면
+        # 판 바닥 130 mm 안에 피팅 3 개(각 48 mm)가 들어갈 자리가 없어서 서로 겹쳤음.
+        # 파이프 길이 종류를 줄이려고 다리 = 등받이 기둥(75 mm 파이프), 옆 막이 기둥 = 좌판 옆대 반 토막 간격으로 맞춤.
+        # 바닥 노드가 Ro 보다 낮아지면 옆 소켓 바깥 아랫부분은 바닥 높이에서 평평하게 잘린다.
         half_rail = (yb - yf) / 2
-        if a.low is None:
-            a.low = zs - half_rail
         if a.stop is None:
             a.stop = half_rail
-        zl, zt = a.low, a.seat + a.back - Ro
+        zt = a.seat + a.back - Ro
+        zf = self.z_foot = zs - (zt - zs)                  # 바닥 노드(아랫대 중심) 높이
+        if zf - (r + a.fit) < 2.0:
+            raise SystemExit(f'바닥 아랫대 구멍이 바닥에 너무 가까움(중심 {zf:.1f} mm). --back 을 줄일 것')
         zcap = zs + a.stop
-        self.foot_z = a.flange                             # 바닥 플랜지 위 소켓 시작
         half = a.length / 2 + c + Ro                  # 바깥 옆 막이 기둥 안쪽 면 = 판 끝 + c
         self.xs = np.linspace(-half, half, a.bays + 1)
 
@@ -102,10 +105,10 @@ class Stand:
             x = float(x)
             outer = i in (0, a.bays)
             P = lambda y, z: (x, float(y), float(z))  # noqa: E731
-            for p, q in [(P(yf, 0), P(yf, zl)), (P(yf, zl), P(yf, zs)),            # 앞다리
-                         (P(yb, 0), P(yb, zl)), (P(yb, zl), P(yb, zs)),            # 뒷다리
+            for p, q in [(P(yf, zf), P(yf, zs)),                                   # 앞다리
+                         (P(yb, zf), P(yb, zs)),                                   # 뒷다리
                          (P(yb, zs), P(yb, zt)),                                   # 등받이 기둥
-                         (P(yf, zl), P(yb, zl))]:                                   # 아랫대
+                         (P(yf, zf), P(yb, zf))]:                                   # 아랫대 (바닥)
                 link(p, q)
             if outer:                                      # 좌판 옆대 중간에 옆 막이 기둥 + 캡
                 link(P(yf, zs), P(ys, zs)); link(P(ys, zs), P(yb, zs))
@@ -117,7 +120,7 @@ class Stand:
             for y, z in [(yf, zs), (yb, zs), (yb, zt)]:
                 link((x0, float(y), float(z)), (x1, float(y), float(z)))
         self.nodes, self.edges = nodes, edges
-        self.feet = {n for n in nodes if n[2] == 0}
+        self.feet = {n for n in nodes if abs(n[2] - zf) < 1e-6}
         self.caps = {n for n in nodes if abs(n[2] - zcap) < 1e-6}
         self.seat_nodes = {n for n in nodes if abs(n[2] - zs) < 1e-6}
         self.center = np.mean(list(nodes), axis=0)
@@ -169,15 +172,13 @@ class Stand:
                 body += place(Manifold.extrude(CrossSection.circle(4.2, 6), 2.5), frame_to(AX[p]),
                               at + np.array(AX[p], float) * (Rf + 2.0))
                 holes.append(cyl_along(AX[p], 1.65, 0, Rf + 6, at, 16))
-        if foot:                                                      # 바닥 플랜지: 노드 = 바닥면 중심
-            lift = a.flange + rc - 1.0
-            body, holes = body.translate([0, 0, lift]), [h.translate([0, 0, lift]) for h in holes]
-            w = 58
+        if foot:                                                      # 바닥 플랜지: 노드 아래 z_foot 가 바닥
+            zb, w = -self.z_foot, 58
             plate = Manifold.extrude(CrossSection.square([w - 12, w - 12], center=True).offset(6, circular_segments=32),
-                                     a.flange)
-            body = (body + plate) ^ Manifold.cube([200, 200, 200]).translate([-100, -100, 0])
+                                     a.flange).translate([0, 0, zb])
+            body = (body + plate) ^ Manifold.cube([200, 200, 200]).translate([-100, -100, zb])
             for sx in (1, -1):
-                holes.append(cyl_along((0, 0, 1), 3.0, -1, a.flange + 1, (sx * (w / 2 - 9), sx * (w / 2 - 9), 0), 24))
+                holes.append(cyl_along((0, 0, 1), 3.0, -1, a.flange + 1, (sx * (w / 2 - 9), -sx * (w / 2 - 9), zb), 24))
             kind = 'foot'
         elif cap:
             kind = 'cap'
@@ -190,8 +191,7 @@ class Stand:
     def pipe_span(self, p, q):
         """파이프 길이, p 에서 시작 거리."""
         D = float(np.linalg.norm(np.subtract(q, p)))
-        lo = (self.a.flange + self.rc - 1.0 + self.rc) if p in self.feet else self.rc
-        return D - lo - self.rc - 1.0, lo + 0.5
+        return D - 2 * self.rc - 1.0, self.rc + 0.5
 
     def lip_clip(self):
         """앞 턱: 좌판 앞 가로 파이프에 아래에서 끼우는 C 클립 + 판 앞 모서리 앞에 서는 턱.
@@ -328,7 +328,6 @@ def main():
     ap.add_argument('--clearance', type=float, default=3.0, help='판과 받침대 사이 유격 (mm)')
     ap.add_argument('--seat', type=float, default=130.0, help='바닥 ~ 판 바닥면 높이 (mm)')
     ap.add_argument('--back', type=float, default=100.0, help='판 바닥면 ~ 등받이 맨 위 (mm)')
-    ap.add_argument('--low', type=float, default=None, help='아랫대 중심 높이 (mm). 기본: 파이프 길이가 겹치게 자동')
     ap.add_argument('--stop', type=float, default=None, help='옆 막이 기둥 높이(좌판 노드 ~ 캡 노드, mm). 기본: 자동')
     ap.add_argument('--pipe', type=float, default=22.0, help='파이프 바깥지름 (mm)')
     ap.add_argument('--pipe-wall', type=float, default=3.0, help='파이프 두께 (mm)')
@@ -340,6 +339,7 @@ def main():
     ap.add_argument('--lip-t', type=float, default=5.0, help='앞 턱 두께 (mm)')
     ap.add_argument('--lip-w', type=float, default=30.0, help='앞 턱 폭 (mm)')
     ap.add_argument('--snap', type=float, default=19.0, help='클립 아래 열린 폭 (mm). 파이프 지름보다 작아야 딸깍 끼워짐')
+    ap.add_argument('--min-visible', type=float, default=8.0, help='피팅 사이에 보여야 하는 파이프 최소 길이 (mm)')
     ap.add_argument('--bays', type=int, default=3, help='칸 수 (프레임은 칸+1 개)')
     ap.add_argument('-o', '--out', default='chair_stand')
     a = ap.parse_args()
@@ -373,7 +373,7 @@ def main():
         if n in S.caps:
             return f'{side} 옆 막이 기둥 위'
         col = '앞다리' if abs(y - S.y_front) < 1e-6 else ('뒷다리' if abs(y - S.y_post) < 1e-6 else '좌판 옆대 가운데')
-        lvl = '바닥' if z == 0 else ('아랫대' if abs(z - a.low) < 1e-6 else ('좌판' if abs(z - S.z_seat) < 1e-6 else '등받이 맨 위'))
+        lvl = '바닥' if n in S.feet else ('좌판' if abs(z - S.z_seat) < 1e-6 else '등받이 맨 위')
         return f'{side} 프레임 {col} {lvl}'
 
     KIND = {'foot': '바닥 플랜지', 'cap': '캡', 'elbow': 'ㄱ자 엘보', 'tee': 'T자 티', 'cross': '4구 크로스', '5way': '5구'}
@@ -409,10 +409,14 @@ def main():
     lens = defaultdict(int)
     pipe_where = defaultdict(set)
     pipe_mid = []
+    min_vis = 1e9
     for p, q in S.edges:
         L, s0 = S.pipe_span(p, q)
-        if L < 5:
-            raise SystemExit(f'{p}->{q} 파이프가 너무 짧음({L:.1f} mm). 높이/깊이 값을 늘릴 것')
+        vis = float(np.linalg.norm(np.subtract(q, p))) - 2 * S.E
+        if vis < a.min_visible:
+            raise SystemExit(f'{p}->{q}: 두 피팅 사이 보이는 파이프 {vis:.1f} mm (피팅끼리 겹치거나 너무 붙음). '
+                             f'최소 {a.min_visible} mm. 높이/깊이 값을 바꿀 것')
+        min_vis = min(min_vis, vis)
         lens[round(L, 1)] += 1
         d0 = int(np.argmax(np.abs(np.subtract(q, p))))
         pipe_where[round(L, 1)].add(['가로', '앞뒤', '세로'][d0])
@@ -466,22 +470,23 @@ def main():
 
     plate = plate_mesh(a)
     for tag, el, az in (('front', 20, -65), ('side', 4, 0)):
-        render([(stand_p, '#2b2b2b', 1.0), (stand_f, '#c9ced4', 1.0), (stand_c, '#f2b705', 1.0), (plate, '#d08a3a', 0.5)],
+        render([(stand_p, '#2b2b2b', 1.0), (stand_f, '#6f8394', 1.0), (stand_c, '#e8590c', 1.0), (plate, '#d08a3a', 0.5)],
                os.path.join(a.out, f'preview_{tag}.png'), el, az)
     # 조립 안내 그림: 왼쪽 두 프레임과 첫 칸에 부품 이름표
     x_lim = S.xs[1] + 1
     lab = [(p, t, c) for p, t, c in labels if p[0] <= x_lim]
-    lab += [((S.xs[0] + (S.xs[1] - S.xs[0]) * 0.3, S.y_front - 20, a.seat + 5), 'T', '#b7950b')]
-    render([(stand_p, '#2b2b2b', 1.0), (stand_f, '#c9ced4', 1.0), (stand_c, '#f2b705', 1.0)],
+    lab += [((S.xs[0] + (S.xs[1] - S.xs[0]) * 0.3, S.y_front - 20, a.seat + 5), 'T', '#a63f06')]
+    render([(stand_p, '#2b2b2b', 1.0), (stand_f, '#6f8394', 1.0), (stand_c, '#e8590c', 1.0)],
            os.path.join(a.out, 'assembly_guide.png'), 22, -60, zoom=0.42, size=(10, 8), labels=lab,
            center=((S.xs[0] + S.xs[1]) / 2, S.y_post / 2, 110))
     corner = np.array([S.xs[0] + 50, S.y_front, S.z_seat])
     sel = lambda tm: np.any(np.all(np.abs(tm.vertices - corner) < 60, axis=1))  # noqa: E731
     render([(trimesh.util.concatenate([t for t in asm_pipe if sel(t)]), '#2b2b2b', 1.0),
-            (trimesh.util.concatenate([t for t in asm_fit if sel(t)]), '#c9ced4', 1.0),
-            (trimesh.util.concatenate(asm_clip[:1]), '#f2b705', 1.0)],
+            (trimesh.util.concatenate([t for t in asm_fit if sel(t)]), '#6f8394', 1.0),
+            (trimesh.util.concatenate(asm_clip[:1]), '#e8590c', 1.0)],
            os.path.join(a.out, 'preview_joint.png'), 25, -55, zoom=0.75, size=(6, 6))
     e = allm.bounds[1] - allm.bounds[0]
+    print(f'파이프: 소켓에 양쪽 {S.sock - 0.5:.1f} mm 씩 들어감, 피팅 사이에 보이는 길이 최소 {min_vis:.1f} mm')
     print(f'조립 크기 {e[0]:.0f} x {e[1]:.0f} x {e[2]:.0f} mm')
 
 
