@@ -1,0 +1,39 @@
+#!/bin/bash
+# weld_full.sh - 전체 통합: 계단 밑에서 걸어가 판 앞 0.30m 정지 -> 각도·좌우 보정 + 19번으로 태그 가운데
+#                -> 앉고 다리 토크 풂 -> 레이저로 용접선 긋기 (tag_line.py) -> 19번 토크 풂
+# 사용 (로봇): bash ~/laser/weld_full.sh            # 배터리 충분할 때 (11.4V 아래면 안 함)
+#   H21/H22 = 카메라 시작 자세 (계단 밑에서 작은 태그 보이는 값 450/520), ALIGN_ARGS 로 보정 옵션 바꿈
+#   LINE_ARGS = tag_line.py 옵션 (예: LINE_ARGS="--dry" 이면 레이저 안 켜고 움직임만)
+source /opt/ros/humble/setup.bash; source ~/ros2_ws/install/setup.bash; export ROS_DOMAIN_ID=10
+L=~/run_logs; mkdir -p $L
+MIN_V=${MIN_V:-11.4}
+
+bat(){ timeout 5 ros2 topic echo --once /ros_robot_controller/battery 2>/dev/null | grep -oE "[0-9]+" | head -1; }
+mv=$(bat)
+if [ -z "$mv" ] || [ "$mv" -lt $(python3 -c "print(int($MIN_V*1000))") ]; then
+  echo "[중단] 배터리 ${mv:-?} mV < ${MIN_V} V: 충전 후 다시"; exit 1
+fi
+echo "[준비] 배터리 $mv mV"
+
+guard(){ pkill -f temp_guard.py; bash ~/laser/guard_on.sh >/dev/null; echo "[준비] 온도 감시 켬 (50°C 이상 바로 토크 풂)"; }
+
+echo "===== 1~2단계: 걷기 + 위치 보정 (19번 가운데 맞춤 포함) ====="
+guard
+H21=${H21:-450} H22=${H22:-520} ALIGN_ARGS="${ALIGN_ARGS:---tol_z 1.0 --max_iter 10 --pan19}" \
+  bash ~/aruco_stop/run_full3.sh 0.30 -1 3r -1 0.5 0.30 2>&1 | tee $L/weld_full_walk.log
+RES=$(grep -E "^\[align\] (끝|.*19번)" $L/weld_full_walk.log | tail -1)
+echo "[보정 결과] ${RES:-없음}"
+
+echo "===== 3단계: 다리 토크 풀기 ====="
+pkill -f temp_guard.py
+bash ~/laser/relax_legs.sh                     # 걷기·추적 끄고 다리 토크 풂, 서보 노드 다시 켬 (카메라 꺼짐)
+guard
+if ! echo "$RES" | grep -qE "맞음|19번"; then
+  echo "[중단] 보정이 안 끝남 -> 레이저 안 긋고 끝 (기록 $L/weld_full_walk.log)"; exit 1
+fi
+
+echo "===== 4단계: 레이저로 용접선 긋기 ====="
+bash ~/laser/cam_snap.sh >/dev/null 2>&1 && echo "[준비] 카메라 OK"
+python3 -u ~/laser/tag_line.py $LINE_ARGS 2>&1 | grep -E "^\[" | grep -v 경로
+echo "[끝] 기록: $L/weld_full_walk.log, 온도 감시 /tmp/temp_guard.log"
+tail -2 /tmp/temp_guard.log
