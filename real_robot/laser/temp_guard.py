@@ -15,7 +15,10 @@ from ros_robot_controller_msgs.srv import GetBusServoState
 ap = argparse.ArgumentParser()
 ap.add_argument("--ids", default=",".join(str(i) for i in range(1, 25)))
 ap.add_argument("--limit", type=float, default=50.0)
-ap.add_argument("--period", type=float, default=3.0)
+ap.add_argument("--period", type=float, default=0.0, help="한 바퀴 다 읽은 뒤 쉬는 시간 [s]")
+ap.add_argument("--gap", type=float, default=0.5,
+                help="서보 하나 읽고 다음 서보까지 쉬는 시간 [s]. 한꺼번에 읽으면 걷기 코드가 응답을 놓쳐 멈춤 (2026-12-13)")
+ap.add_argument("--quiet", action="store_true", help="한 바퀴마다 최고 온도 출력 안 함")
 a = ap.parse_args()
 ids = [int(x) for x in a.ids.split(",") if x]
 
@@ -38,16 +41,22 @@ def unload(i):
         pub.publish(m); time.sleep(0.05)
 
 
-print(f"[guard] {len(ids)}개 서보, {a.limit:.0f}°C 이상이면 토크 풂", flush=True)
+print(f"[guard] {len(ids)}개 서보, {a.limit:.0f}°C 이상이면 토크 풂 (하나씩 {a.gap}s 간격, 한 바퀴 약 {len(ids)*a.gap:.0f}s)", flush=True)
 try:
     while rclpy.ok():
-        hot = []
+        temps = {}
         for i in ids:
             t = temp(i)
-            if t is not None and t >= a.limit:
-                hot.append((i, t)); unload(i)
-        if hot:
-            print(f"[guard] {time.strftime('%H:%M:%S')} 토크 풂: " + ", ".join(f"{i}번 {t}°C" for i, t in hot), flush=True)
+            if t is not None:
+                temps[i] = t
+                if t >= a.limit:
+                    unload(i)
+                    print(f"[guard] {time.strftime('%H:%M:%S')} 토크 풂: {i}번 {t}°C", flush=True)
+            time.sleep(a.gap)
+        if temps and not a.quiet:
+            top = sorted(temps.items(), key=lambda x: -x[1])[:3]
+            print(f"[온도] {time.strftime('%H:%M:%S')} " + ", ".join(f"{i}번 {t}°C" for i, t in top)
+                  + f" (읽음 {len(temps)}/{len(ids)})", flush=True)
         time.sleep(a.period)
 except KeyboardInterrupt:
     pass
