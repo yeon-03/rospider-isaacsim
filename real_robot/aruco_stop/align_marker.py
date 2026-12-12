@@ -182,6 +182,25 @@ def pan19(node, cam, a, wait):
     tc = (list(s.state[0].temperature) or [0])[-1]
     if tc >= 50:
         return f"{tc}°C 라 건너뜀"
+
+    def settle():
+        # 19번은 목표 4칸 앞에서 멈춰 계속 밀다가 35초 만에 50°C (2026-12-13, hold19_test).
+        # 멈춘 실제 위치를 다시 명령해 차이를 0으로 -> 잡고 있어도 안 데워짐
+        r = GetBusServoState.Request(); r.cmd = [GetBusServoCmd(id=19, get_position=1)]
+        f2 = cli.call_async(r); rclpy.spin_until_future_complete(node, f2, timeout_sec=1.0); s2 = f2.result()
+        if s2 and s2.success and s2.state and len(s2.state[0].position):
+            m2 = ServosPosition(); m2.duration = 0.2
+            m2.position = [ServoPosition(id=19, position=int(s2.state[0].position[-1]))]
+            pub.publish(m2)
+
+    try:
+        return _pan_loop(node, cam, a, wait, pub, p)
+    finally:
+        settle()
+
+
+def _pan_loop(node, cam, a, wait, pub, p):
+    from ros_robot_controller_msgs.msg import ServosPosition, ServoPosition
     for k in range(a.pan_iter + 1):
         m = cam.measure(node, a.measure_s, "small")
         if m is None:
