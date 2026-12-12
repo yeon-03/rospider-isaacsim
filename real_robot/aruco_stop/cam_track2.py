@@ -129,8 +129,9 @@ class Tilt:
         a = self.a
         if a.small_id in tags:
             v, want, who = tags[a.small_id][1], a.y_small * H, f"작은 ID{a.small_id}"
-            self.small_seen = t
-        elif t - getattr(self, "small_seen", -1e9) < a.small_stick_s:
+            self.small_seen = t; self.small_n = getattr(self, "small_n", 0) + 1
+        elif getattr(self, "small_n", 0) >= a.small_stick_n and t - self.small_seen < a.small_stick_s:
+            # 멀리서 한 번 잘못 잡힌 작은 태그 때문에 멈춰 큰 태그까지 놓친 적 있음 (2.1 m, 2026-12-13) -> 여러 번 본 뒤에만
             # 작은 태그를 방금 봤으면 큰 태그로 갈아타지 않고 그대로 둔다. 둘을 오가며 위아래로 흔들다
             # 작은 태그를 놓쳐 0.53 m 에서 멈췄음 (2026-12-13)
             return self.targets(), f"작은 ID{a.small_id} 잠깐 안 보임 -> 그대로"
@@ -174,6 +175,7 @@ def main():
     ap.add_argument("--small_id", type=int, default=1)
     ap.add_argument("--pan_settle_s", type=float, default=2.0, help="19번 실제 위치로 다시 맞추는 간격 [s]")
     ap.add_argument("--pan_drift", type=int, default=12, help="19번이 처음 자리에서 이 칸보다 벗어나면 되돌림")
+    ap.add_argument("--small_stick_n", type=int, default=5, help="작은 태그를 이만큼 본 뒤부터 유지")
     ap.add_argument("--small_stick_s", type=float, default=2.0, help="작은 태그를 본 뒤 이 시간 동안은 큰 태그를 따라가지 않음")
     ap.add_argument("--y_big", type=float, default=0.30, help="큰 태그를 둘 화면 높이 (0 위 ~ 1 아래)")
     ap.add_argument("--y_small", type=float, default=0.50, help="작은 태그를 둘 화면 높이")
