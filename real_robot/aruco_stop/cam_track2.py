@@ -129,6 +129,11 @@ class Tilt:
         a = self.a
         if a.small_id in tags:
             v, want, who = tags[a.small_id][1], a.y_small * H, f"작은 ID{a.small_id}"
+            self.small_seen = t
+        elif t - getattr(self, "small_seen", -1e9) < a.small_stick_s:
+            # 작은 태그를 방금 봤으면 큰 태그로 갈아타지 않고 그대로 둔다. 둘을 오가며 위아래로 흔들다
+            # 작은 태그를 놓쳐 0.53 m 에서 멈췄음 (2026-12-13)
+            return self.targets(), f"작은 ID{a.small_id} 잠깐 안 보임 -> 그대로"
         elif a.big_id in tags:
             v, want, who = tags[a.big_id][1], a.y_big * H, f"큰 ID{a.big_id}"
         else:
@@ -167,6 +172,9 @@ def main():
     ap.add_argument("--range2_ticks", type=int, default=None, help="22번 처음 위치에서 ±몇 칸까지만 (기본: --range_ticks 와 같음)")
     ap.add_argument("--big_id", type=int, default=2)
     ap.add_argument("--small_id", type=int, default=1)
+    ap.add_argument("--pan_settle_s", type=float, default=2.0, help="19번 실제 위치로 다시 맞추는 간격 [s]")
+    ap.add_argument("--pan_drift", type=int, default=12, help="19번이 처음 자리에서 이 칸보다 벗어나면 되돌림")
+    ap.add_argument("--small_stick_s", type=float, default=2.0, help="작은 태그를 본 뒤 이 시간 동안은 큰 태그를 따라가지 않음")
     ap.add_argument("--y_big", type=float, default=0.30, help="큰 태그를 둘 화면 높이 (0 위 ~ 1 아래)")
     ap.add_argument("--y_small", type=float, default=0.50, help="작은 태그를 둘 화면 높이")
     ap.add_argument("--deadband", type=float, default=0.04, help="이만큼(화면 높이 비율) 안이면 안 움직임")
@@ -326,6 +334,14 @@ def main():
                 pos, msg = tl.targets(), "카메라 영상 없음 -> 그대로"
             if pos != st.get("sent"):
                 move(pos, period); st["sent"] = pos
+            if pan0 is not None and t - st.get("pan_t", 0.0) > a.pan_settle_s:
+                # 걸으면 흔들려서 19번이 고정 위치에서 밀려나고, 그러면 다시 계속 밀며 데워짐 (05:55 47°C).
+                # 몇 초마다 실제 위치를 읽어 그 자리로 다시 명령. 처음 자리에서 너무 벗어나면 되돌림
+                st["pan_t"] = t
+                got = read(a.pan_id)
+                if got is not None and got != st.get("pan_cmd", pan_hold):
+                    st["pan_cmd"] = pan_hold if abs(got - pan_hold) > a.pan_drift else got
+                    move([(a.pan_id, st["pan_cmd"])], 0.2)
             if t - last_print > 0.5:
                 last_print = t
                 print(f"[따라가기] {tl.desc()}  {msg}", flush=True)

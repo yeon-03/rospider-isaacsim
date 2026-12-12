@@ -54,7 +54,7 @@ trap 'echo; echo "[Ctrl+C] 정지 -> 천천히 앉음"; stop_all; exit 130' INT
 
 echo "===== 1단계: 마커 보고 접근 (정지 $STOP m) ====="
 cd ~/aruco_stop
-python3 -u track_to_plate.py --mode run --big_len 0.15 --stop_m $STOP --near_stop_m 0.55 --lost_hold_s 8 --search_s 20
+python3 -u track_to_plate.py --mode run --big_len 0.15 --stop_m $STOP --near_stop_m 0.55 --lost_grace_s 1.0 --lost_hold_s 8 --search_s 20
 if [ $? -ne 0 ]; then
   echo "[1단계 실패] 보정 안 하고 앉음"; stop_all; exit 1
 fi

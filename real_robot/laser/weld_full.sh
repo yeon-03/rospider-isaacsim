@@ -33,7 +33,7 @@ while p.get_subscription_count() == 0 and time.time() - t < 5: rclpy.spin_once(n
 m = ServosPosition(); m.duration = 1.0; m.position = [ServoPosition(id=19, position=500)]; p.publish(m); time.sleep(1.2)
 print("[준비] 19번 가운데(500)", flush=True)
 PY
-H21=${H21:-450} H22=${H22:-520} ALIGN_ARGS="${ALIGN_ARGS:---tol_z 1.0 --max_iter 10 --pan19}" \
+H21=${H21:-450} H22=${H22:-520} ALIGN_ARGS="${ALIGN_ARGS:---tol_z 0.05 --max_iter 12 --pan19}" \
   bash ~/aruco_stop/run_full3.sh 0.30 -1 3r -1 0.5 0.30 2>&1 | tee $L/weld_full_walk.log
 RES=$(grep -E "^\[align\] (끝|.*19번)" $L/weld_full_walk.log | tail -1)
 echo "[보정 결과] ${RES:-없음}"
@@ -42,7 +42,7 @@ echo "===== 3단계: 다리 토크 풀기 ====="
 pkill -f temp_guard.py
 bash ~/laser/relax_legs.sh                     # 걷기·추적 끄고 다리 토크 풂, 서보 노드 다시 켬 (카메라 꺼짐)
 guard
-if ! echo "$RES" | grep -qE "맞음|19번"; then
+if ! echo "$RES" | grep -qE "^\[align\] (끝: )?맞음"; then   # 보정이 맞아야만 (19번만 맞은 건 안 됨)
   echo "[중단] 보정이 안 끝남 -> 레이저 안 긋고 끝 (기록 $L/weld_full_walk.log)"; exit 1
 fi
 
