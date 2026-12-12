@@ -1,13 +1,13 @@
 #!/bin/bash
 # 마커 보고 접근(track_to_plate) -> 위치 보정(align_marker) -> 천천히 앉기
 # 보행은 deploy_safe.py --hold 하나로 끝까지 (정지 신호에 안 끝나고, 보정 끝 finish 신호에 앉음)
-# run_full3.sh: run_full2 + teach 없이 태그 정면·가운데로 맞춤 (6번째 값 = 목표 거리 m, 기본 0.40). 원래 run_full2.sh: run_full.sh 와 같고, 카메라를 21번+22번 두 관절로 따라가게 한 것 (cam_home2.py, cam_track2.py)
+# run_full3.sh: run_full2 + teach 없이 태그 정면·가운데로 맞춤 (6번째 값 = 목표 거리 m, 비우면 teach 값). 원래 run_full2.sh: run_full.sh 와 같고, 카메라를 21번+22번 두 관절로 따라가게 한 것 (cam_home2.py, cam_track2.py)
 # 사용법: bash ~/run_full2.sh [정지거리] [tilt_sign] [정책] [tilt2_sign] [22번 몫]
 #   예) bash ~/run_full2.sh 0.47 -1 3p 1 0.5
 # 22번 시작 위치: H22 를 비워 두면 지금 자리에 고정. 숫자를 넣으면 그 위치로.
 export NO_VIEW=1
-STOP=${1:-0.47}; TS=${2:--1}; EXP=${3:-3p}; TS2=${4:--1}; SPLIT=${5:-0.5}; ZT=${6:-0.40}
-H21=92; H22=
+STOP=${1:-0.47}; TS=${2:--1}; EXP=${3:-3p}; TS2=${4:--1}; SPLIT=${5:-0.5}; ZT=${6:-}   # 비우면 teach 거리 (align_target.json)
+H21=${H21:-92}; H22=${H22:-}   # 환경변수로 바꿀 수 있음
 source /opt/ros/humble/setup.bash; source ~/ros2_ws/install/setup.bash; export ROS_DOMAIN_ID=10
 L=~/run_logs; mkdir -p $L
 
@@ -33,7 +33,7 @@ kill -0 $CAM 2>/dev/null || { echo "[실패] 카메라 따라가기 멈춤:"; ta
 echo "[준비] 카메라 따라가기 OK (21번+22번, 22번 몫 $SPLIT)"
 
 cd ~/rl3p
-python3 -u deploy_safe.py --mode run --hold --exp $EXP --secs 300 --skip --max_idle_s 20 > $L/walk.log 2>&1 &
+python3 -u deploy_safe.py --mode run --hold --exp $EXP --secs 300 --skip --max_idle_s 40 > $L/walk.log 2>&1 &
 WALK=$!
 echo "[준비] 일어서는 중... (배터리·온도 점검 포함)"
 for i in $(seq 1 80); do
@@ -61,7 +61,7 @@ fi
 
 echo "===== 2단계: 위치 보정 ====="
 kill -TERM $CAM 2>/dev/null; sleep 1        # 카메라 각도를 지금 그대로 고정
-python3 -u align_marker.py --mode align --finish --center --z_target $ZT
+python3 -u align_marker.py --mode align --finish --center ${ZT:+--z_target $ZT} $ALIGN_ARGS   # 예: ALIGN_ARGS="--tol_z 1.0" 이면 거리 보정 안 함
 sleep 1
 stop_all
 echo "[끝] 기록: $L/walk.log, ~/aruco_stop/logs/align_summary.csv"

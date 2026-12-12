@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""tag_line.py - 판의 작은 태그(ID 1)로 용접선 위치를 재고, 레이저가 그 선을 따라가게 19/21번을 역기구학으로 보낸다.
+
+로봇이 어디에 멈추든 매번 태그를 다시 잰다. 레이저 방향은 laser_calib.py 로 잰 ~/laser/laser_ray.json
+(없으면 모델: link4 z 방향). 기구학·입출력은 laser_kin.py.
+
+순서
+ 1. 레이저 자세(laser_pose.json, 19번은 지금 위치 유지)로 이동 -> 태그 측정 (중앙값)
+ 2. 서보 실제 위치 + URDF 카메라 장착값으로 태그를 팔 좌표로
+ 3. 용접선 = 태그 중심에서 인쇄된 아래쪽으로 --seam_cm, 방향 = 태그 가로
+ 4. 선 위 점마다 레이저 직선이 그 점을 지나는 (19, 21) 계산 (22·23 고정) -> 긋기 -> 19번 토크 풂
+
+사용 (로봇, 카메라 켜진 상태: bash ~/laser/cam_snap.sh)
+  python3 tag_line.py --show            # 재고 계산만
+  python3 tag_line.py                   # 긋기 (레이저 ON)
+  python3 tag_line.py --off_up -1       # 그래도 남는 오차가 있으면 (판 위 방향 cm)
+"""
+import argparse, json, math, os, sys, time
+import numpy as np
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import laser_kin as K
+
+ap = argparse.ArgumentParser()
+ap.add_argument("--seam_cm", type=float, default=K.SEAM_CM)
+ap.add_argument("--off_up", type=float, default=0.4, help="목표선을 판 위 방향으로 [cm] (2026-12-13 사용자가 눈으로 맞춘 값, 22번 기준. 21번이면 -1.7)")
+ap.add_argument("--off_out", type=float, default=0.0, help="목표선을 판에서 로봇 쪽으로 [cm]")
+ap.add_argument("--end_up", type=float, default=0.0, help="양 끝을 가운데보다 위로 [cm] (끝이 처지면 +)")
+ap.add_argument("--half_cm", type=float, default=12.5, help="가운데에서 양쪽으로 [cm] (25cm 선)")
+ap.add_argument("--seg_cm", type=float, default=0.8)
+ap.add_argument("--lead_cm", type=float, default=1.0)
+ap.add_argument("--secs", type=float, default=8.0)
+ap.add_argument("--measure_s", type=float, default=1.5)
+ap.add_argument("--pose19", action="store_true", help="19번도 laser_pose.json 값으로 (기본: 지금 위치 유지)")
+ap.add_argument("--check", type=int, default=0, help="긋기 전 가운데를 쏴서 카메라로 맞추는 횟수 (0 이면 안 함)")
+ap.add_argument("--verify", action="store_true", help="양 끝·가운데를 쏴서 카메라로 확인만 (긋지 않음)")
+ap.add_argument("--log", action="store_true", help="긋는 동안 19·21번 명령/실제 위치 기록")
+ap.add_argument("--halves", action="store_true", help="양 끝에서 가운데로 반씩 (기본: 한쪽 끝에서 다른 쪽 끝까지 한 번에. 반씩이면 가운데 이음매가 보였음)")
+ap.add_argument("--vert", type=int, choices=[21, 22], default=22,  # 22번이 훨씬 잘 따라감 (2026-12-13 기록)
+                help="위아래를 맞출 서보: 21(팔꿈치, 22 고정) 또는 22(손목, 21 고정)")
+ap.add_argument("--fb", type=float, default=0.0,  # 22번은 되먹임 없이 잘 따라가고, 켜면 턱이 생김
+                help="위아래 서보 실제 위치 되먹임 세기 (0 이면 끔)")
+ap.add_argument("--lift_bias", type=float, default=3.0,
+                help="위아래 서보가 올라가는 구간에서 더 보낼 칸 (드는 쪽은 1~2칸 못 미침 -> 끝부분이 낮게 끊겨 보였음)")
+ap.add_argument("--fb_max", type=float, default=10, help="위아래 서보 보정 최대 [칸]")
+ap.add_argument("--approach", type=float, default=6, help="시작점에 갈 때 위아래 서보를 이만큼 위에서 내려오게 [칸]")
+ap.add_argument("--show", action="store_true")
+ap.add_argument("--dry", action="store_true")
+a = ap.parse_args()
+VJ, FIX = (K.J21, K.J22) if a.vert == 21 else (K.J22, K.J21)    # 위아래로 움직일 서보, 고정할 서보
+
+pose = {int(k): int(v) for k, v in json.load(open(K.POSE_FILE)).items() if k.isdigit()}
+ray = K.load_ray()
+print(f"[레이저] {'laser_ray.json (모델과 %.1f°)' % ray[2]['angle_from_model_deg'] if ray[2] else '모델값 (laser_calib.py 안 함)'}", flush=True)
+io = K.IO("tag_line")
+
+
+def done(msg, code=0):
+    io.laser(False); io.unload(K.PAN); print(msg, flush=True); io.close(); sys.exit(code)
+
+
+h = io.hot((K.PAN, K.J21, K.J22, K.J23))
+if h:
+    done(f"{h[0]}번 {h[1]}°C: 식힌 뒤 다시", 1)
+if not a.pose19:
+    p = io.read(K.PAN)[0]
+    if p is not None:
+        pose[K.PAN] = p
+
+# 1. 태그
+io.send(2.0, list(pose.items())); io.spin(3.0)
+tg = io.tag(a.measure_s)
+if tg is None:
+    done("태그 안 보임: 카메라 켜졌는지(cam_snap.sh)", 1)
+tc, Rc, nt = tg
+
+# 2. 팔 좌표로
+cur = {i: (io.read(i)[0] or pose[i]) for i in (K.PAN, K.J21, K.J22)}
+Tc = K.link4(cur[K.PAN], cur[K.J21], cur[K.J22]) @ K.L4_CAM
+R = Tc[:3, :3]
+tag = R @ tc + Tc[:3, 3]
+up, out, side = R @ (-Rc[:, 1]), R @ Rc[:, 2], R @ Rc[:, 0]     # 인쇄된 위, 판에서 나오는 방향, 가로
+
+# 3. 용접선
+seam = tag + (-a.seam_cm + a.off_up) / 100 * up + a.off_out / 100 * out
+d = side if side[1] > 0 else -side
+print(f"[태그] {nt}번, 카메라에서 {np.linalg.norm(tc)*100:.1f}cm | 팔 좌표 {np.round(tag*100, 1)} cm, 위방향 z {up[2]:+.2f}", flush=True)
+print(f"[용접선] 중심 {np.round(seam*100, 1)} cm, 방향 {np.round(d, 2)} | 서보 19={cur[K.PAN]} 21={cur[K.J21]} 22={cur[K.J22]}", flush=True)
+
+# 4. 가운데를 한 번 쏴서 카메라로 점 확인 -> 용접선과 위아래 차이만큼 목표를 옮김 (--check 번)
+for it in range(0 if a.show else a.check):
+    sol = K.solve(seam, pose[FIX], ray, cur[K.PAN], cur[VJ], VJ)
+    if sol is None:
+        done("용접선 가운데에 레이저가 못 닿음", 1)
+    io.send(1.0, [(K.PAN, sol[0]), (VJ, sol[1])]); io.spin(1.4)
+    q = {i: (io.read(i)[0] or pose[i]) for i in (K.PAN, K.J21, K.J22)}
+    tg2 = io.tag(0.8)
+    if tg2 is None:
+        print(f"[확인 {it}] 태그 안 보임 -> 확인 생략", flush=True); break
+    dt_ = io.dot(save=os.path.expanduser(f"~/laser/check_{it}.jpg"))
+    if dt_ is None:
+        print(f"[확인 {it}] 레이저 점 못 찾음 -> 확인 생략", flush=True); break
+    P = io.on_plane(dt_[:2], dt_[2], tg2[0], tg2[1])
+    above = (P - tg2[0]) @ (-tg2[1][:, 1]) + a.seam_cm / 100 - a.off_up / 100
+    T2 = K.link4(q[K.PAN], q[K.J21], q[K.J22]) @ K.L4_CAM
+    side_err = ((T2[:3, :3] @ P + T2[:3, 3]) - seam) @ d
+    print(f"[확인 {it}] 점이 목표선보다 {above*100:+.1f}cm (위 +), 옆 {side_err*100:+.1f}cm", flush=True)
+    if abs(above) < 0.3e-2:
+        break
+    seam = seam - above * up
+    if abs(above) > 0.05:
+        done(f"차이가 {above*100:.1f}cm 로 너무 큼: 태그·레이저 확인", 1)
+
+# 5. 경로
+half, lead = a.half_cm / 100, a.lead_cm / 100
+n = max(2, math.ceil(2 * half / (a.seg_cm / 100)))
+n += n % 2                                                     # 짝수: 가운데 점이 정확히 0
+ss = [-half - lead] + [-half + 2 * half * k / n for k in range(n + 1)] + [half + lead]   # 양 끝에 도움닫기 점
+path, x = [], (cur[K.PAN], cur[VJ])
+for s in ss:
+    lift = a.end_up / 100 * (s / half) ** 2                  # 가운데 0, 양 끝 end_up (끝이 처지는 것 보정)
+    sol = K.solve(seam + s * d + lift * up, pose[FIX], ray, *x, vert=VJ)
+    if sol is None:
+        done(f"용접선 {s*100:+.1f}cm 지점에 레이저가 못 닿음", 1)
+    path.append(sol); x = sol
+print("[경로] (19,21): " + " ".join(f"({p:.0f},{q:.0f})" for p, q in path), flush=True)
+if a.verify:   # 왼쪽 끝 · 가운데 · 오른쪽 끝을 쏴서 카메라로 점 위치 확인 (긋지 않음)
+    for name, k in (("오른쪽 끝", 1), ("가운데", 1 + n // 2), ("왼쪽 끝", len(path) - 2)):
+        io.send(1.0, [(K.PAN, path[k][0]), (VJ, path[k][1])]); io.spin(1.4)
+        tg2 = io.tag(0.8); dt_ = io.dot(save=os.path.expanduser(f"~/laser/verify_{k}.jpg"))
+        if tg2 is None or dt_ is None:
+            print(f"[검사] {name}: 태그 또는 점 못 찾음", flush=True); continue
+        P = io.on_plane(dt_[:2], dt_[2], tg2[0], tg2[1])
+        above = (P - tg2[0]) @ (-tg2[1][:, 1]) + a.seam_cm / 100
+        print(f"[검사] {name}: 점 픽셀 ({dt_[0]:.0f},{dt_[1]:.0f}), 용접선보다 {above*100:+.1f}cm (위 +)", flush=True)
+    done("[끝] --verify")
+if a.show:
+    done("[끝] --show: 계산만 함")
+
+def sweep(seg, secs, tag):
+    """seg 의 첫 점(유격 없애는 도움닫기 점)으로 가서 레이저 켜고 끝 점까지.
+    21번은 팔 무게를 드는 쪽으로 1~2칸씩 올리라는 명령에는 안 움직인다 (2026-12-13 기록: 명령 440->446 동안 실제 440).
+    매 점마다 실제 위치를 읽어 모자란 만큼 쌓아서 더 보낸다 (적분 보정, ±--fb_max 칸)."""
+    # 시작점은 위에서 내려오며 잡는다: 올라가며 가면 2~3칸 못 미쳐 멈춰 선 시작이 낮게 끊겨 보였음 (2026-12-13)
+    io.send(1.2, [(K.PAN, seg[0][0]), (VJ, seg[0][1] + a.approach)]); time.sleep(1.4)
+    io.send(0.6, [(VJ, seg[0][1])]); time.sleep(0.8)
+    if a.log:
+        print(f"[시작점] {VJ}번 목표 {seg[0][1]:.0f}, 실제 {io.read(VJ)[0]}", flush=True)
+    if not a.dry:
+        io.laser(True)
+    print(f"[긋기 {tag}] {secs:.1f}초, 레이저 {'끔(dry)' if a.dry else 'ON'}", flush=True)
+    dt = secs / (len(seg) - 1); t0 = time.monotonic()
+    log, corr, r21 = [], 0.0, None
+    for k, (p19, p21) in enumerate(seg[1:], 1):
+        if a.fb and r21 is not None:
+            corr = max(-a.fb_max, min(a.fb_max, corr + a.fb * (seg[k - 1][1] - r21)))
+        bias = a.lift_bias if p21 > seg[k - 1][1] + 0.05 else 0.0     # 올라가는 구간만
+        io.send(dt, [(K.PAN, p19), (VJ, p21 + corr + bias)])
+        time.sleep(max(0.0, t0 + k * dt - 0.03 - time.monotonic()))
+        r21 = io.read(VJ)[0]     # 이번 구간 끝의 실제 위치 (~20ms)
+        if a.log:
+            log.append((k, round(p19), round(p21), io.read(K.PAN)[0], r21, round(corr + bias)))
+        time.sleep(max(0.0, t0 + k * dt - time.monotonic()))
+    time.sleep(dt + 0.1)        # 마지막 구간을 다 움직일 때까지 (19번은 명령보다 늦게 따라옴)
+    io.laser(False)
+    if a.log:
+        print(f"[기록 {tag}] k: 19 명령/실제, {VJ} 목표/실제 (보정)", flush=True)
+        for k, c19, c21, r19, r, c in log:
+            diff = "?" if r is None else f"{r - c21:+d}"
+            print(f"  {k:2d}: 19 {c19}/{r19}  {VJ} {c21}/{r} (보정 {c:+d}, 차이 {diff})", flush=True)
+
+
+try:
+    if not a.halves:
+        sweep(path[:-1], a.secs, "한 번에")
+    else:
+        # 양 끝 -> 가운데로 반씩. 21번은 가운데가 가장 낮아서 이렇게 하면 내려가는 쪽으로만 움직인다
+        # (팔 무게와 같은 방향이라 잘 따라감. 올라가는 쪽은 끊어서 따라가 선이 처져 보였음)
+        c = 1 + n // 2
+        sweep(path[:c + 1], a.secs / 2, "오른쪽 끝->가운데")
+        sweep(path[:c - 1:-1], a.secs / 2, "왼쪽 끝->가운데")
+finally:
+    io.laser(False)
+    io.send(1.0, list(pose.items())); time.sleep(1.1)
+    io.unload(K.PAN)
+    print("[끝] 레이저 끔, 가운데 자세로, 19번 토크 풂", flush=True)
+    io.close()
