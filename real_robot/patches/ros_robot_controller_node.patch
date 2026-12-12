@@ -1,0 +1,12 @@
+젯슨 ~/ros2_ws/src/driver/ros_robot_controller/ros_robot_controller/ros_robot_controller_node.py (Hiwonder 원본)
+노드가 SDK에 없는 함수 이름을 불러서 get_state 에 전압/토크를 물으면 노드가 죽던 것 (2026-12-12 수정).
+원본은 같은 폴더 ros_robot_controller_node.py.bak_voltage. symlink-install 이라 colcon build 없이 노드만 다시 켜면 적용.
+
+--- ros_robot_controller_node.py.bak_voltage
++++ ros_robot_controller_node.py
+@@ -183 +183 @@
+-                state = self.board.bus_servo_read_voltage(i.id)
++                state = self.board.bus_servo_read_vin(i.id)
+@@ -203 +203 @@
+-                state = self.board.bus_servo_read_torque(i.id)
++                state = self.board.bus_servo_read_torque_state(i.id)
