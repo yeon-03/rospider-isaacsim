@@ -21,18 +21,6 @@ echo "===== 1~2단계: 걷기 + 위치 보정 (19번 가운데 맞춤 포함) ==
 # 온도 감시는 0.5초에 서보 하나씩만 읽는다. 3초마다 24개를 한꺼번에 읽었을 때는 보행 코드가
 # '서보 응답 불량 ID 13 25%' 로 멈췄음. 하나씩이면 dry 루프 61->62ms, 응답 누락 0 (2026-12-13)
 guard
-# 19번(카메라 좌우)을 가운데(500)로: cam_track2 는 19번을 지금 자리에 고정하는데, 레이저 긋기 뒤에는
-# 19번이 옆(525~577)에 풀려 있어 카메라가 옆을 본 채 걸었음 (2026-12-13)
-python3 - <<'PY'
-import rclpy, time
-from ros_robot_controller_msgs.msg import ServosPosition, ServoPosition
-rclpy.init(); n = rclpy.create_node("pan_center")
-p = n.create_publisher(ServosPosition, "/ros_robot_controller/bus_servo/set_position", 1)
-t = time.time()
-while p.get_subscription_count() == 0 and time.time() - t < 5: rclpy.spin_once(n, timeout_sec=0.05)
-m = ServosPosition(); m.duration = 1.0; m.position = [ServoPosition(id=19, position=500)]; p.publish(m); time.sleep(1.2)
-print("[준비] 19번 가운데(500)", flush=True)
-PY
 H21=${H21:-450} H22=${H22:-520} ALIGN_ARGS="${ALIGN_ARGS:---tol_z 0.05 --max_iter 12 --pan19}" \
   bash ~/aruco_stop/run_full3.sh 0.30 -1 3r -1 0.5 0.30 2>&1 | tee $L/weld_full_walk.log
 RES=$(grep -E "^\[align\] (끝|.*19번)" $L/weld_full_walk.log | tail -1)

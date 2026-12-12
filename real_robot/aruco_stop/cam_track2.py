@@ -23,7 +23,7 @@ cam_track.py - 카메라가 태그를 알아서 보도록 팔 서보로 위아�
   * 작은 태그(ID 1)가 보이면 작은 태그를 화면 가운데(--y_small) 높이에 둔다.
   * 작은 태그가 없고 큰 태그(ID 2)만 보이면 큰 태그를 화면 위쪽(--y_big)에 둔다.
     -> 아래쪽에 용접판(작은 태그)이 들어올 자리를 남겨 둔다.
-  * 둘 다 안 보이면 그 자리에서 멈춰 기다린다 (--lost_home_s 지나면 처음 각도로 천천히 돌아감).
+  * 둘 다 안 보이면: 한 번도 못 봤으면 위아래로 훑고, 한 번이라도 봤으면 그 각도 그대로 둔다.
 
 좌우(19번)는 기본으로 처음 위치에 고정한다. 좌우까지 움직이면 big_marker_lead.py 의
 '태그가 화면 어느 쪽에 있나 -> 몸 돌리기' 계산이 틀어지므로 지금은 쓰지 않는다.
@@ -138,14 +138,15 @@ class Tilt:
         elif a.big_id in tags:
             v, want, who = tags[a.big_id][1], a.y_big * H, f"큰 ID{a.big_id}"
         else:
-            lost = 0.0 if self.last_seen is None else t - self.last_seen
-            if self.last_seen is None or lost > a.lost_home_s:
+            # 한 번 본 뒤에는 놓쳐도 훑지 않고 그대로 둔다. 걸을 때 흔들려 잠깐 못 읽은 건데 훑다가
+            # 팔이 처지며 큰 태그를 아예 놓쳤음 (2.15 m, 2026-12-13)
+            if self.last_seen is None:
                 d = getattr(self, "sweep_dir", 1)
                 self.off += d * a.max_step / 2
                 if self.off >= self.omax or self.off <= self.omin:
                     self.off = self.clamp_total(self.off); self.sweep_dir = -d
-                return self.targets(), f"태그 없음 {lost:.1f}s -> 위아래로 찾는 중"
-            return self.targets(), f"태그 없음 {lost:.1f}s -> 그대로"
+                return self.targets(), "태그 없음 -> 위아래로 찾는 중"
+            return self.targets(), f"태그 없음 {t - self.last_seen:.1f}s -> 그대로"
         self.last_seen = t
         err = v - want                                   # + : 태그가 원하는 높이보다 아래
         if abs(err) < a.deadband * H:
@@ -184,7 +185,6 @@ def main():
     ap.add_argument("--max_step", type=float, default=8.0, help="한 번에 최대 몇 칸 (1칸 0.24도)")
     ap.add_argument("--range_ticks", type=int, default=150, help="처음 위치에서 ±몇 칸까지만 (150칸 = 36도)")
     ap.add_argument("--rate", type=float, default=8.0, help="서보 명령 횟수 [Hz]")
-    ap.add_argument("--lost_home_s", type=float, default=4.0, help="태그를 이만큼 못 보면 처음 각도로 천천히 돌아감")
     ap.add_argument("--color_topic", default=None)
     a = ap.parse_args()
     if a.range2_ticks is None:

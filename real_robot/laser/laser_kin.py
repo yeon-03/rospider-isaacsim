@@ -230,16 +230,6 @@ class IO:
         n = Rc[:, 2]
         return ray * (n @ tc) / (n @ ray)
 
-    def seam_dv(self, uv, img, tc, Rc, seam_cm, off_up_cm=0.0):
-        """화면에서 레이저 점이 용접선보다 몇 픽셀 아래인지 (+ = 점이 아래) 와 fy.
-        용접선 = 태그 중심에서 인쇄된 아래쪽으로 seam_cm, 태그 가로 방향. 카메라 좌표에서 화면으로 투영."""
-        Km = self.Kmat(img)
-        S = tc + (-seam_cm + off_up_cm) / 100 * (-Rc[:, 1])
-        p = [Km @ (S + t * Rc[:, 0]) for t in (-0.1, 0.1)]
-        (u1, v1), (u2, v2) = [(q[0] / q[2], q[1] / q[2]) for q in p]
-        v_line = v1 + (uv[0] - u1) * (v2 - v1) / (u2 - u1)
-        return uv[1] - v_line, Km[1, 1]
-
     def laser(self, on):
         self.send(0.4, [(LASER_ID, LASER_ON if on else LASER_OFF)]); time.sleep(0.6)
 

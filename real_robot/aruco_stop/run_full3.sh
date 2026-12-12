@@ -26,7 +26,7 @@ echo "[준비] 카메라 OK"
 
 cd ~/aruco_stop
 pkill -f cam_track; python3 cam_home2.py $H21 $H22
-python3 -u cam_track2.py --mode run --tilt_id 21 --tilt_sign $TS --tilt2_id 22 --tilt2_sign $TS2 --split $SPLIT --range_ticks 300 --range2_ticks 150 --y_big 0.2 > $L/cam_track.log 2>&1 &
+python3 -u cam_track2.py --mode run --tilt_id 21 --tilt_sign $TS --tilt2_id 22 --tilt2_sign $TS2 --split $SPLIT --range_ticks 300 --range2_ticks 150 --y_big 0.2 --pan_center 500 > $L/cam_track.log 2>&1 &
 CAM=$!
 sleep 2
 kill -0 $CAM 2>/dev/null || { echo "[실패] 카메라 따라가기 멈춤:"; tail -5 $L/cam_track.log; exit 1; }
@@ -54,7 +54,7 @@ trap 'echo; echo "[Ctrl+C] 정지 -> 천천히 앉음"; stop_all; exit 130' INT
 
 echo "===== 1단계: 마커 보고 접근 (정지 $STOP m) ====="
 cd ~/aruco_stop
-python3 -u track_to_plate.py --mode run --big_len 0.15 --stop_m $STOP --near_stop_m 0.55 --lost_grace_s 1.0 --lost_hold_s 8 --search_s 20
+python3 -u track_to_plate.py --mode run --big_len 0.15 --stop_m $STOP --switch_max_m 0.65 --near_stop_m 0.55 --lost_grace_s 1.0 --lost_hold_s 8 --search_s 20
 if [ $? -ne 0 ]; then
   echo "[1단계 실패] 보정 안 하고 앉음"; stop_all; exit 1
 fi
