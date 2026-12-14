@@ -23,6 +23,8 @@ import laser_kin as K
 ap = argparse.ArgumentParser()
 ap.add_argument("--seam_cm", type=float, default=K.SEAM_CM)
 ap.add_argument("--off_up", type=float, default=0.4, help="목표선을 판 위 방향으로 [cm] (2026-12-13 사용자가 눈으로 맞춘 값, 22번 기준. 21번이면 -1.7)")
+ap.add_argument("--level", type=int, default=1, help="1: 선을 팔 좌표에서 수평으로 (태그 기울기 무시), 0: 태그 가로 방향 그대로")
+ap.add_argument("--tilt_cm", type=float, default=0.3, help="왼쪽 끝을 오른쪽 끝보다 이만큼 낮게 [cm] (- 면 높게)")
 ap.add_argument("--off_out", type=float, default=0.0, help="목표선을 판에서 로봇 쪽으로 [cm]")
 ap.add_argument("--end_up", type=float, default=0.0, help="양 끝을 가운데보다 위로 [cm] (끝이 처지면 +)")
 ap.add_argument("--half_cm", type=float, default=12.5, help="가운데에서 양쪽으로 [cm] (25cm 선)")
@@ -83,6 +85,10 @@ up, out, side = R @ (-Rc[:, 1]), R @ Rc[:, 2], R @ Rc[:, 0]     # 인쇄된 위,
 # 3. 용접선
 seam = tag + (-a.seam_cm + a.off_up) / 100 * up + a.off_out / 100 * out
 d = side if side[1] > 0 else -side
+if a.level:   # 태그가 판에 살짝 기울게 붙으면 선도 기욺 (25cm 에 0.5cm, 2026-12-14) -> 팔 좌표에서 수평으로
+    d = np.array([d[0], d[1], 0.0]) / np.hypot(d[0], d[1])
+if a.tilt_cm:  # 왼쪽(+y) 끝을 오른쪽 끝보다 tilt_cm 만큼 낮게 (선 길이 2*half_cm 기준)
+    d = d + np.array([0.0, 0.0, -a.tilt_cm / (2 * a.half_cm)]); d /= np.linalg.norm(d)
 print(f"[태그] {nt}번, 카메라에서 {np.linalg.norm(tc)*100:.1f}cm | 팔 좌표 {np.round(tag*100, 1)} cm, 위방향 z {up[2]:+.2f}", flush=True)
 print(f"[용접선] 중심 {np.round(seam*100, 1)} cm, 방향 {np.round(d, 2)} | 서보 19={cur[K.PAN]} 21={cur[K.J21]} 22={cur[K.J22]}", flush=True)
 
