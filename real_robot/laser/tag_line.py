@@ -156,13 +156,10 @@ def sweep(seg, secs, tag):
     print(f"[긋기 {tag}] {secs:.1f}초, 레이저 {'끔(dry)' if a.dry else 'ON'}", flush=True)
     dt = secs / (len(seg) - 1); t0 = time.monotonic()
     log, corr, r21 = [], 0.0, None
-    kmin = min(range(len(seg)), key=lambda j: seg[j][1])
     for k, (p19, p21) in enumerate(seg[1:], 1):
         if a.fb and r21 is not None:
             corr = max(-a.fb_max, min(a.fb_max, corr + a.fb * (seg[k - 1][1] - r21)))
-        # 올라가는 구간(가장 낮은 점 뒤)에서는 계속 더 보낸다. 점마다 켰다 끄면 109,109,110,110 처럼
-        # 오를 때 +3 이 한 점씩 걸러 붙어 끝부분이 1mm 위아래로 떨렸음 (2026-12-14)
-        bias = a.lift_bias if k > kmin else 0.0
+        bias = a.lift_bias if p21 > seg[k - 1][1] + 0.05 else 0.0     # 올라가는 구간만
         io.send(dt, [(K.PAN, p19), (VJ, p21 + corr + bias)])
         time.sleep(max(0.0, t0 + k * dt - 0.03 - time.monotonic()))
         r21 = io.read(VJ)[0]     # 이번 구간 끝의 실제 위치 (~20ms)
