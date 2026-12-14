@@ -44,7 +44,7 @@ fi
 python3 -u ~/laser/tag_line.py $LINE_ARGS 2>&1 | grep -vE "경로|Warning|setattr|return self" | tee /tmp/tag_line.log
 if [ "$REC" = 1 ]; then
   kill -INT $RP; wait $RP; grep "^\[기록\]" /tmp/rec.log || tail -5 /tmp/rec.log
-  cp /tmp/tag_line.log $EP/tag_line.log; cp $L/weld_full_walk.log $EP/align.log
+  cp /tmp/tag_line.log $EP/tag_line.log
   echo "[데이터] $EP  (성공 여부는 meta.json 의 success)"
 fi
 echo "[끝] 기록: $L/weld_full_walk.log, 온도 감시 /tmp/temp_guard.log"

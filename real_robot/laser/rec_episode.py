@@ -10,7 +10,7 @@
 """
 import argparse, json, os, signal, sys, time
 import numpy as np
-import cv2, rclpy
+import cv2, rclpy, rclpy.executors
 from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
 from sensor_msgs.msg import Image
 from ros_robot_controller_msgs.msg import ServosPosition, GetBusServoCmd
@@ -86,7 +86,7 @@ n.create_timer(1.0 / a.rate, tick)
 signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt))
 try:
     rclpy.spin(n)
-except KeyboardInterrupt:
+except (KeyboardInterrupt, rclpy.executors.ExternalShutdownException):   # rclpy 가 SIGINT 를 먼저 잡으면 뒤의 것
     pass
 f.close()
 json.dump({"task": a.task, "rate_hz": a.rate, "joints": list(ARM), "state": "measured pulse (0-1000, 0.24°/step)",
