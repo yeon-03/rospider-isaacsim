@@ -3,6 +3,7 @@
 #                -> 앉고 다리 토크 풂 -> 레이저로 용접선 긋기 (tag_line.py) -> 19번 토크 풂
 # 사용 (로봇): bash ~/laser/weld_full.sh            # 배터리 충분할 때 (11.4V 아래면 안 함)
 #   H21/H22 = 카메라 시작 자세 (계단 밑에서 작은 태그 보이는 값 450/520), ALIGN_ARGS 로 보정 옵션 바꿈
+#   REC=1 이면 긋기를 ~/laser/dataset/ep_* 로 기록 (rec_episode.py, VLA 데이터)
 #   LINE_ARGS = tag_line.py 옵션 (예: LINE_ARGS="--dry" 이면 레이저 안 켜고 움직임만)
 source /opt/ros/humble/setup.bash; source ~/ros2_ws/install/setup.bash; export ROS_DOMAIN_ID=10
 L=~/run_logs; mkdir -p $L
@@ -36,6 +37,15 @@ fi
 
 echo "===== 4단계: 레이저로 용접선 긋기 ====="
 bash ~/laser/cam_snap.sh >/dev/null 2>&1 && echo "[준비] 카메라 OK"
-python3 -u ~/laser/tag_line.py $LINE_ARGS 2>&1 | grep -vE "경로|Warning|setattr|return self"
+if [ "$REC" = 1 ]; then    # VLA 데이터: 긋기 동안 영상·서보 기록 -> ~/laser/dataset/ep_*
+  EP=~/laser/dataset/ep_$(date +%Y%m%d_%H%M%S)
+  python3 -u ~/laser/rec_episode.py $EP > /tmp/rec.log 2>&1 & RP=$!; sleep 2
+fi
+python3 -u ~/laser/tag_line.py $LINE_ARGS 2>&1 | grep -vE "경로|Warning|setattr|return self" | tee /tmp/tag_line.log
+if [ "$REC" = 1 ]; then
+  kill -INT $RP; wait $RP; grep "^\[기록\]" /tmp/rec.log || tail -5 /tmp/rec.log
+  cp /tmp/tag_line.log $EP/tag_line.log; cp $L/weld_full_walk.log $EP/align.log
+  echo "[데이터] $EP  (성공 여부는 meta.json 의 success)"
+fi
 echo "[끝] 기록: $L/weld_full_walk.log, 온도 감시 /tmp/temp_guard.log"
 tail -2 /tmp/temp_guard.log
