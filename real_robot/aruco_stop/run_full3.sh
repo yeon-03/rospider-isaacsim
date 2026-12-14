@@ -55,8 +55,8 @@ trap 'echo; echo "[Ctrl+C] 정지 -> 천천히 앉음"; stop_all; exit 130' INT
 cd ~/aruco_stop
 if [ -n "$SKIP_TRACK" ]; then   # 이미 판 앞에 둔 경우: 걷기 없이 카메라가 작은 태그를 잡을 시간만 주고 보정으로
   echo "===== 1단계 건너뜀 (SKIP_TRACK) ====="; sleep 3
-  # 카메라가 위에서부터 훑어 내려와 태그를 잡을 때까지 (5초 고정이면 찾기 전에 보정이 시작돼 "태그 안 보임", 2026-12-14)
-  for i in $(seq 1 60); do tail -1 $L/cam_track.log | grep -qE "태그 없음|영상 없음" || break; sleep 0.5; done
+  # 카메라가 작은 태그(ID 1)를 잡을 때까지 (큰 태그만 잡고 넘어가면 보정이 "태그 안 보임", 2026-12-14)
+  for i in $(seq 1 60); do tail -1 $L/cam_track.log | grep -q "작은 ID" && break; sleep 0.5; done
   echo "[준비] 카메라: $(tail -1 $L/cam_track.log)"
 else
 echo "===== 1단계: 마커 보고 접근 (정지 $STOP m) ====="

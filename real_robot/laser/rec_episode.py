@@ -54,11 +54,13 @@ n.create_subscription(Image, "/depth_cam/rgb/image_raw", on_rgb, q)
 n.create_subscription(Image, "/depth_cam/depth/image_raw", on_depth, q)
 n.create_subscription(ServosPosition, "/ros_robot_controller/bus_servo/set_position", on_cmd, 10)
 cli = n.create_client(GetBusServoState, "/ros_robot_controller/bus_servo/get_state")
+cli.wait_for_service(timeout_sec=5)
+fut_t = 0.0
 f = open(os.path.join(a.out, "steps.jsonl"), "w")
 
 
 def tick():
-    global fut, k, stale
+    global fut, fut_t, k, stale
     fresh = fut is not None and fut.done()
     if fresh:
         r = fut.result()
@@ -66,7 +68,8 @@ def tick():
             for i, s in zip(ARM, r.state):     # 요청 순서대로 옴
                 if len(s.position):
                     state[i] = s.position[-1]
-    if fut is None or fut.done():
+    if fut is None or fut.done() or time.monotonic() - fut_t > 0.5:   # 답이 안 오면 다시 (한 번 놓치면 끝까지 비었음, 2026-12-14)
+        fut_t = time.monotonic()
         req = GetBusServoState.Request(); req.cmd = [GetBusServoCmd(id=i, get_position=1) for i in ARM]
         fut = cli.call_async(req)
     if rgb is None:

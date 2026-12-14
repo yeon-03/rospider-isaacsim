@@ -22,6 +22,8 @@ echo "===== 1~2단계: 걷기 + 위치 보정 (19번 가운데 맞춤 포함) ==
 # 온도 감시는 0.5초에 서보 하나씩만 읽는다. 3초마다 24개를 한꺼번에 읽었을 때는 보행 코드가
 # '서보 응답 불량 ID 13 25%' 로 멈췄음. 하나씩이면 dry 루프 61->62ms, 응답 누락 0 (2026-12-13)
 guard
+# 판 앞에서 시작(SKIP_TRACK)이면 가까이 보는 자세에서: 450/520 이면 큰 태그만 따라가 작은 태그를 못 봄 (2026-12-14)
+[ -n "$SKIP_TRACK" ] && : ${H21:=200} ${H22:=370}
 H21=${H21:-450} H22=${H22:-520} ALIGN_ARGS="${ALIGN_ARGS:---tol_z 0.05 --max_iter 12 --pan19}" \
   bash ~/aruco_stop/run_full3.sh 0.30 -1 3r -1 0.5 0.30 2>&1 | tee $L/weld_full_walk.log
 RES=$(grep -E "^\[align\] (끝|.*19번)" $L/weld_full_walk.log | tail -1)

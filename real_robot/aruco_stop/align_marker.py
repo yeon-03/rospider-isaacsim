@@ -398,6 +398,11 @@ def main():
                 cmd["v"] = (0.0, 0.0, 0.0)
                 wait(a.settle_s)
                 m = cam.measure(node, a.measure_s, tgt.get("yaw_src", "small"))
+                for _ in range(4):   # 멈춘 직후 카메라(cam_track)가 작은 태그에 맞추느라 흔들려 1초에 3장도 못 잡은 적 있음 (2026-12-14)
+                    if m is not None:
+                        break
+                    print("[align] 작은 태그 덜 잡힘 -> 다시 잼", flush=True)
+                    m = cam.measure(node, a.measure_s, tgt.get("yaw_src", "small"))
                 if m is None:
                     result = f"태그 안 보임 (각도 기준: {tgt.get('yaw_src', 'small')} 태그)"; break
                 name, err, v, t = plan(m, tgt, a)
