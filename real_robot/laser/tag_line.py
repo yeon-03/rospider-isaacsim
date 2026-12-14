@@ -29,13 +29,13 @@ ap.add_argument("--off_out", type=float, default=0.0, help="목표선을 판에�
 ap.add_argument("--end_up", type=float, default=0.0, help="양 끝을 가운데보다 위로 [cm] (끝이 처지면 +)")
 ap.add_argument("--half_cm", type=float, default=12.5, help="가운데에서 양쪽으로 [cm] (25cm 선)")
 ap.add_argument("--seg_cm", type=float, default=0.8)
-ap.add_argument("--weave_cm", type=float, default=0.0, help="위빙 폭: 용접선에서 위아래로 [cm] (0 이면 직선). 예: 0.6")
+ap.add_argument("--weave_cm", type=float, default=0.0, help="위빙 폭: 용접선에서 위아래로 [cm] (0 이면 직선). 0.35 추천 (0.25 는 서보가 군데군데 안 움직임)")
 ap.add_argument("--weave_shape", choices=["zigzag", "eight", "circle"], default="zigzag",
                 help="zigzag: 삼각형(위아래 직선 왕복), eight: 8자, circle: 원")
-ap.add_argument("--weave_pitch_cm", type=float, default=2.5, help="위빙 한 번(위-아래-위)에 앞으로 가는 거리 [cm]")
-ap.add_argument("--weave_pts", type=int, default=10, help="위빙 한 번을 나누는 점 수")
+ap.add_argument("--weave_pitch_cm", type=float, default=1.2, help="위빙 한 번(위-아래-위)에 앞으로 가는 거리 [cm]")
+ap.add_argument("--weave_pts", type=int, default=8, help="위빙 한 번을 나누는 점 수")
 ap.add_argument("--lead_cm", type=float, default=1.0)
-ap.add_argument("--secs", type=float, default=None, help="긋는 시간 [s] (기본: 직선 8, 위빙 24)")
+ap.add_argument("--secs", type=float, default=None, help="긋는 시간 [s] (기본: 직선 8, 위빙 14)")
 ap.add_argument("--measure_s", type=float, default=1.5)
 ap.add_argument("--pose19", action="store_true", help="19번도 laser_pose.json 값으로 (기본: 지금 위치 유지)")
 ap.add_argument("--check", type=int, default=0, help="긋기 전 가운데를 쏴서 카메라로 맞추는 횟수 (0 이면 안 함)")
@@ -54,7 +54,7 @@ ap.add_argument("--show", action="store_true")
 ap.add_argument("--dry", action="store_true")
 a = ap.parse_args()
 if a.secs is None:
-    a.secs = 24.0 if a.weave_cm else 8.0
+    a.secs = 14.0 if a.weave_cm else 8.0
 VJ, FIX = (K.J21, K.J22) if a.vert == 21 else (K.J22, K.J21)    # 위아래로 움직일 서보, 고정할 서보
 
 pose = {int(k): int(v) for k, v in json.load(open(K.POSE_FILE)).items() if k.isdigit()}
