@@ -17,7 +17,7 @@ LASER_ID, LASER_ON, LASER_OFF = 24, 33, 60
 P20 = 500                       # 20번은 고정, 응답 없음 -> 수직 가정
 RAY_FILE = os.path.expanduser("~/laser/laser_ray.json")
 POSE_FILE = os.path.expanduser("~/laser/laser_pose.json")
-SEAM_CM = 8.5                   # 작은 태그 중심 -> 용접선 (실측 2026-12-13)
+SEAM_CM = 10.5                  # 작은 태그 중심 -> 용접선 (판 바꿈, 실측 2026-12-14. 전에는 8.5)
 
 
 def Rx(t): c, s = math.cos(t), math.sin(t); return np.array([[1, 0, 0], [0, c, -s], [0, s, c]])
