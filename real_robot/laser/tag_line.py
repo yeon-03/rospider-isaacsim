@@ -29,9 +29,11 @@ ap.add_argument("--off_out", type=float, default=0.0, help="목표선을 판에�
 ap.add_argument("--end_up", type=float, default=0.0, help="양 끝을 가운데보다 위로 [cm] (끝이 처지면 +)")
 ap.add_argument("--half_cm", type=float, default=12.5, help="가운데에서 양쪽으로 [cm] (25cm 선)")
 ap.add_argument("--seg_cm", type=float, default=0.8)
-ap.add_argument("--weave_cm", type=float, default=0.0, help="위빙 원 반지름 [cm] (0 이면 직선). 예: 0.6")
-ap.add_argument("--weave_pitch_cm", type=float, default=2.5, help="위빙 원 하나에 앞으로 가는 거리 [cm]")
-ap.add_argument("--weave_pts", type=int, default=10, help="위빙 원 하나를 나누는 점 수")
+ap.add_argument("--weave_cm", type=float, default=0.0, help="위빙 폭: 용접선에서 위아래로 [cm] (0 이면 직선). 예: 0.6")
+ap.add_argument("--weave_shape", choices=["zigzag", "eight", "circle"], default="zigzag",
+                help="zigzag: 삼각형(위아래 직선 왕복), eight: 8자, circle: 원")
+ap.add_argument("--weave_pitch_cm", type=float, default=2.5, help="위빙 한 번(위-아래-위)에 앞으로 가는 거리 [cm]")
+ap.add_argument("--weave_pts", type=int, default=10, help="위빙 한 번을 나누는 점 수")
 ap.add_argument("--lead_cm", type=float, default=1.0)
 ap.add_argument("--secs", type=float, default=None, help="긋는 시간 [s] (기본: 직선 8, 위빙 24)")
 ap.add_argument("--measure_s", type=float, default=1.5)
@@ -134,7 +136,13 @@ for s in ss:
     along = 0.0
     if W and -half <= s <= half:   # 위빙: 선을 따라가며 반지름 W 인 원을 그림 (용접선이 원의 가운데)
         th = 2 * math.pi * (s + half) / pitch
-        along, lift = -W * math.sin(th), lift + W * math.cos(th)
+        if a.weave_shape == "zigzag":    # 삼각파: 위 끝 -> 아래 끝 -> 위 끝을 직선으로
+            f = (th / (2 * math.pi)) % 1.0
+            lift += W * (1 - 4 * f if f < 0.5 else 4 * f - 3)
+        elif a.weave_shape == "eight":   # 위아래 한 번 갈 때 앞뒤로 두 번 -> 세운 8자
+            along, lift = 0.5 * W * math.sin(2 * th), lift + W * math.sin(th)
+        else:
+            along, lift = -W * math.sin(th), lift + W * math.cos(th)
     sol = K.solve(seam + (s + along) * d + lift * up, pose[FIX], ray, *x, vert=VJ)
     if sol is None:
         done(f"용접선 {s*100:+.1f}cm 지점에 레이저가 못 닿음", 1)
