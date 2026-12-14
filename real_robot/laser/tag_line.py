@@ -29,8 +29,11 @@ ap.add_argument("--off_out", type=float, default=0.0, help="목표선을 판에�
 ap.add_argument("--end_up", type=float, default=0.0, help="양 끝을 가운데보다 위로 [cm] (끝이 처지면 +)")
 ap.add_argument("--half_cm", type=float, default=12.5, help="가운데에서 양쪽으로 [cm] (25cm 선)")
 ap.add_argument("--seg_cm", type=float, default=0.8)
+ap.add_argument("--weave_cm", type=float, default=0.0, help="위빙 원 반지름 [cm] (0 이면 직선). 예: 0.6")
+ap.add_argument("--weave_pitch_cm", type=float, default=2.5, help="위빙 원 하나에 앞으로 가는 거리 [cm]")
+ap.add_argument("--weave_pts", type=int, default=10, help="위빙 원 하나를 나누는 점 수")
 ap.add_argument("--lead_cm", type=float, default=1.0)
-ap.add_argument("--secs", type=float, default=8.0)
+ap.add_argument("--secs", type=float, default=None, help="긋는 시간 [s] (기본: 직선 8, 위빙 24)")
 ap.add_argument("--measure_s", type=float, default=1.5)
 ap.add_argument("--pose19", action="store_true", help="19번도 laser_pose.json 값으로 (기본: 지금 위치 유지)")
 ap.add_argument("--check", type=int, default=0, help="긋기 전 가운데를 쏴서 카메라로 맞추는 횟수 (0 이면 안 함)")
@@ -48,6 +51,8 @@ ap.add_argument("--approach", type=float, default=6, help="시작점에 갈 때 
 ap.add_argument("--show", action="store_true")
 ap.add_argument("--dry", action="store_true")
 a = ap.parse_args()
+if a.secs is None:
+    a.secs = 24.0 if a.weave_cm else 8.0
 VJ, FIX = (K.J21, K.J22) if a.vert == 21 else (K.J22, K.J21)    # 위아래로 움직일 서보, 고정할 서보
 
 pose = {int(k): int(v) for k, v in json.load(open(K.POSE_FILE)).items() if k.isdigit()}
@@ -118,13 +123,19 @@ for it in range(0 if a.show else a.check):
 
 # 5. 경로
 half, lead = a.half_cm / 100, a.lead_cm / 100
-n = max(2, math.ceil(2 * half / (a.seg_cm / 100)))
+W, pitch = a.weave_cm / 100, a.weave_pitch_cm / 100
+seg = pitch / a.weave_pts if W else a.seg_cm / 100
+n = max(2, math.ceil(2 * half / seg))
 n += n % 2                                                     # 짝수: 가운데 점이 정확히 0
 ss = [-half - lead] + [-half + 2 * half * k / n for k in range(n + 1)] + [half + lead]   # 양 끝에 도움닫기 점
 path, x = [], (cur[K.PAN], cur[VJ])
 for s in ss:
     lift = a.end_up / 100 * (s / half) ** 2                  # 가운데 0, 양 끝 end_up (끝이 처지는 것 보정)
-    sol = K.solve(seam + s * d + lift * up, pose[FIX], ray, *x, vert=VJ)
+    along = 0.0
+    if W and -half <= s <= half:   # 위빙: 선을 따라가며 반지름 W 인 원을 그림 (용접선이 원의 가운데)
+        th = 2 * math.pi * (s + half) / pitch
+        along, lift = -W * math.sin(th), lift + W * math.cos(th)
+    sol = K.solve(seam + (s + along) * d + lift * up, pose[FIX], ray, *x, vert=VJ)
     if sol is None:
         done(f"용접선 {s*100:+.1f}cm 지점에 레이저가 못 닿음", 1)
     path.append(sol); x = sol
@@ -159,7 +170,7 @@ def sweep(seg, secs, tag):
     for k, (p19, p21) in enumerate(seg[1:], 1):
         if a.fb and r21 is not None:
             corr = max(-a.fb_max, min(a.fb_max, corr + a.fb * (seg[k - 1][1] - r21)))
-        bias = a.lift_bias if p21 > seg[k - 1][1] + 0.05 else 0.0     # 올라가는 구간만
+        bias = a.lift_bias if (not a.weave_cm and p21 > seg[k - 1][1] + 0.05) else 0.0     # 직선에서 올라가는 구간만
         io.send(dt, [(K.PAN, p19), (VJ, p21 + corr + bias)])
         time.sleep(max(0.0, t0 + k * dt - 0.03 - time.monotonic()))
         r21 = io.read(VJ)[0]     # 이번 구간 끝의 실제 위치 (~20ms)
