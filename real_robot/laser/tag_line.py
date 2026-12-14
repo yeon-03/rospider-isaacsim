@@ -178,7 +178,7 @@ def sweep(seg, secs, tag):
     for k, (p19, p21) in enumerate(seg[1:], 1):
         if a.fb and r21 is not None:
             corr = max(-a.fb_max, min(a.fb_max, corr + a.fb * (seg[k - 1][1] - r21)))
-        bias = a.lift_bias if (not a.weave_cm and p21 > seg[k - 1][1] + 0.05) else 0.0     # 직선에서 올라가는 구간만
+        bias = a.lift_bias if p21 > seg[k - 1][1] + 0.05 else 0.0     # 올라가는 구간만 (위빙도: 안 하면 위쪽 꼭짓점이 덜 올라가 지그재그 가운데가 용접선보다 내려감)
         io.send(dt, [(K.PAN, p19), (VJ, p21 + corr + bias)])
         time.sleep(max(0.0, t0 + k * dt - 0.03 - time.monotonic()))
         r21 = io.read(VJ)[0]     # 이번 구간 끝의 실제 위치 (~20ms)
