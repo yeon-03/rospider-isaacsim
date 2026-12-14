@@ -52,11 +52,15 @@ stop_all(){
 }
 trap 'echo; echo "[Ctrl+C] 정지 -> 천천히 앉음"; stop_all; exit 130' INT
 
-echo "===== 1단계: 마커 보고 접근 (정지 $STOP m) ====="
 cd ~/aruco_stop
+if [ -n "$SKIP_TRACK" ]; then   # 이미 판 앞에 둔 경우: 걷기 없이 카메라가 작은 태그를 잡을 시간만 주고 보정으로
+  echo "===== 1단계 건너뜀 (SKIP_TRACK) ====="; sleep 5
+else
+echo "===== 1단계: 마커 보고 접근 (정지 $STOP m) ====="
 python3 -u track_to_plate.py --mode run --big_len 0.15 --stop_m $STOP --switch_max_m 0.65 --near_stop_m 0.55 --lost_grace_s 1.0 --lost_hold_s 8 --search_s 20
 if [ $? -ne 0 ]; then
   echo "[1단계 실패] 보정 안 하고 앉음"; stop_all; exit 1
+fi
 fi
 
 echo "===== 2단계: 위치 보정 ====="
