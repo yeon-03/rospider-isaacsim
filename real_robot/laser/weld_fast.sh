@@ -30,8 +30,9 @@ guard
 [ -n "$SKIP_TRACK" ] && : ${H21:=200} ${H22:=370}
 ZT=${ZT:-0.30}; TOL_Z=${TOL_Z:-0.05}   # 목표 거리 [m], 거리 허용 오차 [m]. 가까이 붙을 때: ZT=0.27 TOL_Z=0.015
 echo "[준비] 목표 거리 ${ZT} m (허용 ±${TOL_Z} m)" | tee -a $TL
-if python3 -c "import sys; sys.exit(0 if $ZT >= 0.22 else 1)"; then :; else   # 더 가까우면 태그·뎁스가 안 보이고 앞발이 판에 닿을 수 있음
-  echo "[중단] 목표 거리 $ZT m < 0.22 m (안전 하한)"; exit 1; fi
+MIN_ZT=0.20   # 안전 하한: 앞발·판 간격을 눈으로 확인하고 정함 (2026-12-17). 더 가까우면 태그가 화면을 넘고 앞발이 판에 닿을 수 있음
+if python3 -c "import sys; sys.exit(0 if $ZT >= $MIN_ZT else 1)"; then :; else
+  echo "[중단] 목표 거리 $ZT m < $MIN_ZT m (안전 하한)"; exit 1; fi
 H21=${H21:-450} H22=${H22:-520} ALIGN_ARGS="${ALIGN_ARGS:---tol_z $TOL_Z --max_iter 12 --pan19}" \
   bash ~/aruco_stop/run_full3.sh 0.30 -1 3r -1 0.5 $ZT 2>&1 | tee $L/weld_full_walk.log
 RES=$(grep -E "^\[align\] (끝|.*19번)" $L/weld_full_walk.log | tail -1)
