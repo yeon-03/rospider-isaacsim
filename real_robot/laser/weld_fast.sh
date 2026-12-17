@@ -86,6 +86,8 @@ if [ "$REC" = 1 ]; then
 fi
 # 팔 범위 점검 (가까이 붙을 때 기본으로 켬): 레이저 끈 채로 계산만 해서, 서보가 끝까지 가는 경로면 긋지 않음
 # 서보가 기구 끝에 닿은 채로 힘을 주면 모터가 탐. 범위는 ARM_22_MIN / ARM_19_MIN / ARM_19_MAX 로 바꿈
+SEAM=${SEAM:-1}   # 1: 긋기 전에 카메라로 모서리(용접선)를 직접 찾아 그 위치로 긋기 (seam_find.py). 0: 태그에서 10.5cm 아래 가정
+[ "$SEAM" = 1 ] && ARM_CHECK=1   # 모서리 찾기는 팔 점검(레이저 자세) 뒤에 함
 if [ "${ARM_CHECK:-$(python3 -c "print(1 if $ZT < 0.30 else 0)")}" = 1 ]; then
   python3 -u ~/laser/tag_line.py --show $LINE_ARGS 2>&1 | grep -E "^\[(태그|용접선|경로|끝)\]|못 닿음|안 보임|°C" | tee /tmp/tag_show.log
   if ! python3 - "${ARM_22_MIN:-50}" "${ARM_19_MIN:-250}" "${ARM_19_MAX:-750}" "$LINE_ARGS " <<'PY'
@@ -109,6 +111,23 @@ PY
     exit 1
   fi
   T "팔 범위 점검 끝"
+  if [ "$SEAM" = 1 ]; then   # 팔이 레이저 자세에 있는 지금 모서리를 찾음
+    rm -f /tmp/seam_find.json
+    SOUT=$(python3 -u ~/laser/seam_find.py 2>&1 | grep -E "^\[용접선 찾기\]|^SEAM_CM="); SRC=$?
+    SRC=$(python3 -c "import json;print(json.load(open('/tmp/seam_find.json'))['code'])" 2>/dev/null || echo 3)
+    echo "$SOUT" | grep "용접선 찾기" | tee -a $TL
+    if [ "$SRC" = 0 ]; then
+      SC=$(echo "$SOUT" | grep -oE "SEAM_CM=[0-9.]+" | cut -d= -f2)
+      LINE_ARGS="$LINE_ARGS --seam_cm $SC"; echo "[용접선] 찾은 위치로 긋기: 태그 아래 ${SC}cm"
+    elif [ "$SRC" = 4 ]; then
+      echo "[중단] 모서리 위치가 맞지 않음 -> 레이저 안 긋고 끝 (그림 /tmp/seam_find.jpg)"
+      [ -n "$RP" ] && { kill -INT $RP; wait $RP; rm -rf $EP; }
+      exit 1
+    else
+      echo "[용접선] 못 찾음 -> 태그 가정(10.5cm)으로 긋기"
+    fi
+    T "용접선 찾기 끝"
+  fi
 fi
 [ "$REC" = 1 ] && touch /tmp/rec_go   # 기록 시작 (팔 점검 동안은 기록 안 함)
 T "레이저 긋기 시작"
@@ -117,14 +136,18 @@ T "레이저 긋기 끝"
 if [ "$REC" = 1 ]; then
   kill -INT $RP; wait $RP; rm -f /tmp/rec_go; grep "^\[기록\]" /tmp/rec.log || tail -5 /tmp/rec.log
   cp /tmp/tag_line.log $EP/tag_line.log
+  [ "$SEAM" = 1 ] && cp /tmp/seam_find.json /tmp/seam_find.jpg $EP/ 2>/dev/null
   # 성공 여부: 사람이 눈으로 보고 바로 적음 (y 성공 / n 실패 / 엔터 = 모름). meta.json 에 목표 거리·정렬 결과도 같이
   read -r -p "[데이터] 선이 용접선에 맞았나? (y/n/엔터=모름): " OKL < /dev/tty
   python3 - "$EP/meta.json" "$OKL" "$ZT" "$RES" <<'PY'
-import json, sys
+import json, os, sys
 p, ok, zt, res = sys.argv[1:5]
 m = json.load(open(p))
 m["success"] = {"y": True, "n": False}.get(ok.strip().lower())
 m["z_target_m"] = float(zt); m["align"] = res
+sf = os.path.join(os.path.dirname(p), "seam_find.json")
+if os.path.exists(sf):
+    m["seam"] = json.load(open(sf))   # 태그 가정 / 컬러 / 뎁스로 잰 용접선 위치
 json.dump(m, open(p, "w"), ensure_ascii=False, indent=1)
 print(f"[데이터] success={m['success']} 저장")
 PY
