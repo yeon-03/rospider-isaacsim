@@ -34,11 +34,13 @@ guard
 # RAND=1 (데이터 수집): 목표 거리를 0.20~0.25 에서 무작위로 -> 매번 같은 자리에서만 긋는 데이터가 되지 않게
 if [ "$RAND" = 1 ] && [ -z "$ZT" ]; then ZT=$(python3 -c "import random; print(round(random.uniform(0.20, 0.25), 3))"); fi
 ZT=${ZT:-0.20}; TOL_Z=${TOL_Z:-0.015}
+# 각도 허용 4.5° (기본 3°): 20cm 에서는 가장 짧은 돌기(0.5s)가 5~6° 돌아서 ±3° 안에 못 들어가고 왔다갔다 함 (2026-12-17 15회 실패).
+# 긋기는 태그를 다시 재서 선 방향을 맞추고(--level) 19번이 가운데를 맞추니 4.5° 남아도 됨
 echo "[준비] 목표 거리 ${ZT} m (허용 ±${TOL_Z} m)" | tee -a $TL
 MIN_ZT=0.20   # 안전 하한: 앞발·판 간격을 눈으로 확인하고 정함 (2026-12-17). 더 가까우면 태그가 화면을 넘고 앞발이 판에 닿을 수 있음
 if python3 -c "import sys; sys.exit(0 if $ZT >= $MIN_ZT else 1)"; then :; else
   echo "[중단] 목표 거리 $ZT m < $MIN_ZT m (안전 하한)"; exit 1; fi
-H21=${H21:-450} H22=${H22:-520} ALIGN_ARGS="${ALIGN_ARGS:---tol_z $TOL_Z --max_iter 15 --max_time 50 --pan19}" \
+H21=${H21:-450} H22=${H22:-520} ALIGN_ARGS="${ALIGN_ARGS:---tol_z $TOL_Z --tol_yaw ${TOL_YAW:-4.5} --max_iter 15 --max_time 50 --pan19}" \
   bash ~/aruco_stop/run_full3.sh 0.30 -1 3r -1 0.5 $ZT 2>&1 | tee $L/weld_full_walk.log
 RES=$(grep -E "^\[align\] (끝|.*19번)" $L/weld_full_walk.log | tail -1)
 echo "[보정 결과] ${RES:-없음}"
