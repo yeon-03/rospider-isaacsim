@@ -2,9 +2,11 @@
 """arm_pose.py - collect_loop.sh 도우미. 팔 온도 읽기 / 무작위 시작 자세로 보내기.
 
   python3 arm_pose.py temp            # 19,21,22,23 중 최고 온도 출력 (못 읽으면 -1)
-  python3 arm_pose.py random          # laser_pose.json 근처 무작위 자세로 1.5초에 걸쳐 이동, 보낸 값 출력
+  python3 arm_pose.py post            # 위치 보정이 끝난 직후 팔 자세(+실측 흔들림)로 1.5초에 걸쳐 이동, 보낸 값 출력
 
-무작위 범위 (모터 보호): 19 ±60, 21 ±25, 22 는 위쪽으로만 +0~40 (아래쪽 끝에 가깝기 때문, 2026-12-17 경로 22번 최저 74), 23 고정.
+실제 순서는 항상 '위치 보정 -> 긋기' 라서, 긋기는 늘 보정 직후 자세에서 시작한다.
+2026-12-17 실측 (SKIP_TRACK, 0.20~0.30 m): 보정 끝 21번 201~218, 22번 372~388, 19번 494~514.
+그 범위 안에서만 흔든다 (그 밖의 자세는 실제로 나올 일이 없음).
 레이저는 항상 끔.
 """
 import json, random, sys, time
@@ -16,11 +18,11 @@ try:
         ts = [io.read(i)[1] for i in (K.PAN, K.J21, K.J22, K.J23)]
         ts = [t for t in ts if t is not None]
         print(max(ts) if ts else -1)
-    elif sys.argv[1:] == ["random"]:
+    elif sys.argv[1:] == ["post"]:
         pose = {int(k): int(v) for k, v in json.load(open(K.POSE_FILE)).items() if k.isdigit()}
-        tgt = {K.PAN: pose[K.PAN] + random.randint(-60, 60),
-               K.J21: pose[K.J21] + random.randint(-25, 25),
-               K.J22: pose[K.J22] + random.randint(0, 40),
+        tgt = {K.PAN: random.randint(494, 514),
+               K.J21: random.randint(201, 218),
+               K.J22: random.randint(372, 388),
                K.J23: pose[K.J23]}
         io.laser(False)
         io.send(1.5, list(tgt.items())); io.spin(1.8)

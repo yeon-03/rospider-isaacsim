@@ -5,11 +5,11 @@
 #   bash ~/laser/collect_loop.sh 10         # 10회
 # 한 회차:
 #   1) 배터리·팔 온도 확인 (팔 최고 온도가 ARM_COOL 아래로 내려갈 때까지 기다림)
-#   2) 팔을 레이저 자세 근처 무작위 자세로 (arm_pose.py random): 매번 다른 시작 자세에서 긋도록
+#   2) 팔을 '위치 보정 직후 자세'로 (arm_pose.py post, 실측 범위 안에서 조금씩 다르게): 실제 순서와 같은 시작 자세
 #   3) 기록 시작 -> tag_line.py (태그 다시 재고 긋기) -> 기록 끝
 #   4) meta.json: tag_line 이 끝까지 갔으면 success=true (자동 판정, 사람 확인은 나중에)
 # 멈춤: Ctrl+C (레이저 끄고 기록 정리). 배터리 BAT_MIN 아래, 같은 실패 3번 연속이면 스스로 멈춤.
-# 로봇 위치를 바꾸고 싶으면 멈춘 뒤 weld_fast.sh 로 다시 붙고 다시 실행.
+# 주 데이터는 매번 위치 보정까지 하는 weld_fast.sh (REC=1). 이건 보정 오차 한 점에서 반복 횟수를 늘리는 보조용.
 source /opt/ros/humble/setup.bash; source ~/ros2_ws/install/setup.bash; export ROS_DOMAIN_ID=10
 N=${1:-10}
 BAT_MIN=${BAT_MIN:-11.0}      # 다리를 안 쓰니 weld_fast(11.4)보다 낮게
@@ -51,7 +51,7 @@ for i in $(seq 1 $N); do
   done
   [ -n "$t" ] && [ "$t" -ge $ARM_COOL ] && { echo "[멈춤] 5분 기다려도 팔이 ${t}°C" | tee -a $LOG; break; }
 
-  START=$(python3 arm_pose.py random | tail -1)
+  START=$(python3 arm_pose.py post | tail -1)
   rm -f /tmp/rec_go
   EP=~/laser/dataset/ep_$(date +%Y%m%d_%H%M%S)
   python3 -u rec_episode_wait.py $EP > /tmp/rec.log 2>&1 & RP=$!
