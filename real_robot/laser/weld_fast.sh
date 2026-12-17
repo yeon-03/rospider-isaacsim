@@ -118,7 +118,8 @@ PY
     echo "$SOUT" | grep "용접선 찾기" | tee -a $TL
     if [ "$SRC" = 0 ]; then
       SC=$(echo "$SOUT" | grep -oE "SEAM_CM=[0-9.]+" | cut -d= -f2)
-      LINE_ARGS="$LINE_ARGS --seam_cm $SC"; echo "[용접선] 찾은 위치로 긋기: 태그 아래 ${SC}cm"
+      # off_up 0.4 (12/13 눈으로 맞춘 값)는 태그 가정 위치를 보정하던 값이라, 모서리를 직접 찾았으면 0 (초록 선 그대로)
+      LINE_ARGS="$LINE_ARGS --seam_cm $SC --off_up ${OFF_UP:-0}"; echo "[용접선] 찾은 모서리(초록 선)로 긋기: 태그 아래 ${SC}cm, 위로 ${OFF_UP:-0}cm"
     elif [ "$SRC" = 4 ]; then
       echo "[중단] 모서리 위치가 맞지 않음 -> 레이저 안 긋고 끝 (그림 /tmp/seam_find.jpg)"
       [ -n "$RP" ] && { kill -INT $RP; wait $RP; rm -rf $EP; }
