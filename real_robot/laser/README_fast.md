@@ -20,3 +20,14 @@
 2. 박스 위: `python3 ~/laser/relax_legs_topic.py --ids 5` → 5번 다리가 손으로 움직이는지 확인
 3. 박스 위: 전체 `python3 ~/laser/relax_legs_topic.py`
 4. 바닥: `bash ~/laser/weld_fast.sh` 3회, `weld_fast_times.log` 로 시간 비교 (목표: 앉음 → 긋기 시작 10초 이하)
+
+## 데이터 자동 수집: collect_loop.sh (앉은 채 긋기만 반복)
+로봇은 뒤로 못 걸어서 걷기까지 자동 반복은 안 됨 → 판 앞에 붙고 앉은 상태에서 **긋기만** 반복 (다리 안 씀).
+```
+REC=1 SKIP_TRACK=1 bash ~/laser/weld_fast.sh     # 1회: 붙고 앉고 긋기 (사람이 y/n)
+bash ~/laser/collect_loop.sh 10                   # 그 자리에서 10회 자동
+```
+- 회차마다 팔을 레이저 자세 근처 무작위 자세로 보낸 뒤 기록 → 매번 다른 시작 자세 (22번은 아래쪽 끝 보호로 위로만)
+- 팔 서보 최고 온도가 ARM_COOL(42°C) 아래일 때만 다음 회차. 배터리 11.0V 아래, 3번 연속 실패면 멈춤
+- success 는 자동 판정(tag_line 이 끝까지 갔는지). 선이 실제로 맞았는지는 나중에 사람이 확인
+- 10회쯤마다 로봇 위치를 바꿔서(weld_fast.sh RAND=1) 태그 위치도 다양하게
