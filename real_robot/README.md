@@ -68,3 +68,20 @@ bash -c "$R; python3 ~/laser/laser.py on"        # 레이저 켜기 (off 로 끄
 - 다리 토크를 켠 채 오래 세워 두지 말 것 (서보 2개가 탐). 끝나면 바로 `relax_legs.sh`.
 - 온도는 `temp_watch.py` 로 보고 50°C 넘으면 중단. 팔 21번도 토크로 버티면 데워진다 (38°C 확인).
 - 레이저 쪽에 사람 눈이 없게.
+
+## 로봇에서 가져온 파일 (2026-12-17)
+
+걷기부터 긋기까지(`laser/weld_full.sh`) 돌리는 데 필요한데 로봇에만 있던 것. 로봇에서 쓰던 그대로 복사했다.
+
+| 파일 | 로봇 위치 | 하는 일 |
+|---|---|---|
+| `aruco_stop/big_marker_lead.py` | `~/aruco_stop/` | 태그 찾기, 영상 변환 (보정·긋기·기록 코드가 가져다 씀) |
+| `aruco_stop/cam_home2.py` | `~/aruco_stop/` | 카메라 시작 자세 (21·22번) |
+| `aruco_stop/temp_watch.py` | `~/aruco_stop/` | 온도·전압 보기 |
+| `aruco_stop/align_target.json` | `~/aruco_stop/` | teach 로 저장한 보정 목표 |
+| `rl3p/deploy_safe.py`, `deploy.py`, `rl_core.py`, `walk_key.py`, `walk.sh` | `~/rl3p/` | 강화학습 보행, 서보 노드 켜기 (`walk.sh setup`) |
+| `rl3p/policy_3*.npz` | `~/rl3p/` | 보행 정책 (`weld_full.sh` 는 3r) |
+| `unload.py` | `~/` | 서보 토크 풀기/걸기, 상태 점검 |
+| `laser/laser_pose.json`, `laser_ray.json` | `~/laser/` | 레이저 자세, 레이저 방향 보정값 (이 로봇에서 잰 값. 다른 로봇이면 `laser_calib.py` 로 다시) |
+
+`walk.sh` 가 부르는 `~/.stop_ros.sh` 와 `~/ros2_ws` (Hiwonder 기본 프로그램), 모은 데이터(`~/laser/dataset`)는 여기 없다.

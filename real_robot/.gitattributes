@@ -1,1 +1,2 @@
-real_robot/** text eol=lf
+* text=auto eol=lf
+*.npz binary
