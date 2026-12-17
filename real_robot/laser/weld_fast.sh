@@ -8,6 +8,8 @@
 #   - REC=1: 기록 프로그램을 토크 푸는 동안 미리 켜 두고, 긋기 직전에 /tmp/rec_go 로 시작 (sleep 2 없어짐)
 #   - 단계마다 시각 기록 -> ~/run_logs/weld_fast_times.log (전환 시간 비교용)
 # 사용 (로봇): bash ~/laser/weld_fast.sh     옵션은 weld_full.sh 와 같음 (H21, H22, ALIGN_ARGS, REC, LINE_ARGS, MIN_V, SKIP_TRACK)
+#   + ZT(목표 거리, 기본 0.20) TOL_Z(기본 0.015) RAND=1(목표 거리 0.20~0.25 무작위, 데이터용)
+#   데이터 수집: REC=1 RAND=1 bash ~/laser/weld_fast.sh
 source /opt/ros/humble/setup.bash; source ~/ros2_ws/install/setup.bash; export ROS_DOMAIN_ID=10
 L=~/run_logs; mkdir -p $L
 MIN_V=${MIN_V:-11.4}
@@ -28,12 +30,15 @@ T "시작"
 echo "===== 1~2단계: 걷기 + 위치 보정 ====="
 guard
 [ -n "$SKIP_TRACK" ] && : ${H21:=200} ${H22:=370}
-ZT=${ZT:-0.30}; TOL_Z=${TOL_Z:-0.05}   # 목표 거리 [m], 거리 허용 오차 [m]. 가까이 붙을 때: ZT=0.27 TOL_Z=0.015
+# 목표 거리 [m], 거리 허용 오차 [m]. 기본 0.20 ±0.015 (2026-12-17 실물: 0.20 에서 정렬·긋기 성공, ±0.008 은 30초 안에 못 맞춤)
+# RAND=1 (데이터 수집): 목표 거리를 0.20~0.25 에서 무작위로 -> 매번 같은 자리에서만 긋는 데이터가 되지 않게
+if [ "$RAND" = 1 ] && [ -z "$ZT" ]; then ZT=$(python3 -c "import random; print(round(random.uniform(0.20, 0.25), 3))"); fi
+ZT=${ZT:-0.20}; TOL_Z=${TOL_Z:-0.015}
 echo "[준비] 목표 거리 ${ZT} m (허용 ±${TOL_Z} m)" | tee -a $TL
 MIN_ZT=0.20   # 안전 하한: 앞발·판 간격을 눈으로 확인하고 정함 (2026-12-17). 더 가까우면 태그가 화면을 넘고 앞발이 판에 닿을 수 있음
 if python3 -c "import sys; sys.exit(0 if $ZT >= $MIN_ZT else 1)"; then :; else
   echo "[중단] 목표 거리 $ZT m < $MIN_ZT m (안전 하한)"; exit 1; fi
-H21=${H21:-450} H22=${H22:-520} ALIGN_ARGS="${ALIGN_ARGS:---tol_z $TOL_Z --max_iter 12 --pan19}" \
+H21=${H21:-450} H22=${H22:-520} ALIGN_ARGS="${ALIGN_ARGS:---tol_z $TOL_Z --max_iter 15 --max_time 50 --pan19}" \
   bash ~/aruco_stop/run_full3.sh 0.30 -1 3r -1 0.5 $ZT 2>&1 | tee $L/weld_full_walk.log
 RES=$(grep -E "^\[align\] (끝|.*19번)" $L/weld_full_walk.log | tail -1)
 echo "[보정 결과] ${RES:-없음}"
@@ -110,7 +115,18 @@ T "레이저 긋기 끝"
 if [ "$REC" = 1 ]; then
   kill -INT $RP; wait $RP; rm -f /tmp/rec_go; grep "^\[기록\]" /tmp/rec.log || tail -5 /tmp/rec.log
   cp /tmp/tag_line.log $EP/tag_line.log
-  echo "[데이터] $EP  (성공 여부는 meta.json 의 success)"
+  # 성공 여부: 사람이 눈으로 보고 바로 적음 (y 성공 / n 실패 / 엔터 = 모름). meta.json 에 목표 거리·정렬 결과도 같이
+  read -r -p "[데이터] 선이 용접선에 맞았나? (y/n/엔터=모름): " OKL < /dev/tty
+  python3 - "$EP/meta.json" "$OKL" "$ZT" "$RES" <<'PY'
+import json, sys
+p, ok, zt, res = sys.argv[1:5]
+m = json.load(open(p))
+m["success"] = {"y": True, "n": False}.get(ok.strip().lower())
+m["z_target_m"] = float(zt); m["align"] = res
+json.dump(m, open(p, "w"), ensure_ascii=False, indent=1)
+print(f"[데이터] success={m['success']} 저장")
+PY
+  echo "[데이터] $EP  (지금까지 $(ls -d ~/laser/dataset/ep_* 2>/dev/null | wc -l)개)"
 fi
 echo "[끝] 기록: $L/weld_full_walk.log, 시각 $TL, 온도 감시 /tmp/temp_guard.log"
 echo "----- 이번 실행 시각 -----"; sed -n "/^$RUN\$/,\$p" $TL | grep "시각"
