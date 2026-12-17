@@ -30,6 +30,8 @@ guard
 [ -n "$SKIP_TRACK" ] && : ${H21:=200} ${H22:=370}
 ZT=${ZT:-0.30}; TOL_Z=${TOL_Z:-0.05}   # 목표 거리 [m], 거리 허용 오차 [m]. 가까이 붙을 때: ZT=0.27 TOL_Z=0.015
 echo "[준비] 목표 거리 ${ZT} m (허용 ±${TOL_Z} m)" | tee -a $TL
+if python3 -c "import sys; sys.exit(0 if $ZT >= 0.22 else 1)"; then :; else   # 더 가까우면 태그·뎁스가 안 보이고 앞발이 판에 닿을 수 있음
+  echo "[중단] 목표 거리 $ZT m < 0.22 m (안전 하한)"; exit 1; fi
 H21=${H21:-450} H22=${H22:-520} ALIGN_ARGS="${ALIGN_ARGS:---tol_z $TOL_Z --max_iter 12 --pan19}" \
   bash ~/aruco_stop/run_full3.sh 0.30 -1 3r -1 0.5 $ZT 2>&1 | tee $L/weld_full_walk.log
 RES=$(grep -E "^\[align\] (끝|.*19번)" $L/weld_full_walk.log | tail -1)
@@ -73,8 +75,32 @@ if [ "$REC" = 1 ]; then
     python3 -u ~/laser/rec_episode_wait.py $EP > /tmp/rec.log 2>&1 & RP=$!; sleep 3
   fi
   kill -0 $RP 2>/dev/null || { echo "[경고] 기록 프로그램이 멈춤:"; tail -3 /tmp/rec.log; }
-  touch /tmp/rec_go
 fi
+# 팔 범위 점검 (가까이 붙을 때 기본으로 켬): 레이저 끈 채로 계산만 해서, 서보가 끝까지 가는 경로면 긋지 않음
+# 서보가 기구 끝에 닿은 채로 힘을 주면 모터가 탐. 범위는 ARM_22_MIN / ARM_19_MIN / ARM_19_MAX 로 바꿈
+if [ "${ARM_CHECK:-$(python3 -c "print(1 if $ZT < 0.30 else 0)")}" = 1 ]; then
+  python3 -u ~/laser/tag_line.py --show $LINE_ARGS 2>&1 | grep -E "^\[(태그|용접선|경로|끝)\]|못 닿음|안 보임|°C" | tee /tmp/tag_show.log
+  if ! python3 - "${ARM_22_MIN:-50}" "${ARM_19_MIN:-250}" "${ARM_19_MAX:-750}" <<'PY'
+import re, sys
+lo22, lo19, hi19 = map(float, sys.argv[1:4])
+t = open("/tmp/tag_show.log").read()
+m = re.search(r"\[경로\] \(19,(\d+)\): (.*)", t)
+if not m:
+    print("[팔 점검] 경로 계산 실패 (못 닿음/태그 안 보임) -> 안 그음"); sys.exit(1)
+pts = [tuple(map(float, x)) for x in re.findall(r"\(([\d.]+),([\d.]+)\)", m.group(2))]
+p19 = [p for p, _ in pts]; pv = [v for _, v in pts]
+print(f"[팔 점검] 19번 {min(p19):.0f}~{max(p19):.0f} (허용 {lo19:.0f}~{hi19:.0f}), {m.group(1)}번 {min(pv):.0f}~{max(pv):.0f} (22번 하한 {lo22:.0f})")
+bad = min(p19) < lo19 or max(p19) > hi19 or (m.group(1) == "22" and min(pv) < lo22)
+sys.exit(1 if bad else 0)
+PY
+  then
+    echo "[중단] 팔이 범위 끝까지 가야 하는 거리 -> 레이저 안 긋고 끝 (더 멀리서 다시)"
+    [ -n "$RP" ] && { kill -INT $RP; wait $RP; rm -rf $EP; }
+    exit 1
+  fi
+  T "팔 범위 점검 끝"
+fi
+[ "$REC" = 1 ] && touch /tmp/rec_go   # 기록 시작 (팔 점검 동안은 기록 안 함)
 T "레이저 긋기 시작"
 python3 -u ~/laser/tag_line.py $LINE_ARGS 2>&1 | grep -vE "경로|Warning|setattr|return self" | tee /tmp/tag_line.log
 T "레이저 긋기 끝"
