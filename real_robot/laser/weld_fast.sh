@@ -81,7 +81,7 @@ fi
 # 서보가 기구 끝에 닿은 채로 힘을 주면 모터가 탐. 범위는 ARM_22_MIN / ARM_19_MIN / ARM_19_MAX 로 바꿈
 if [ "${ARM_CHECK:-$(python3 -c "print(1 if $ZT < 0.30 else 0)")}" = 1 ]; then
   python3 -u ~/laser/tag_line.py --show $LINE_ARGS 2>&1 | grep -E "^\[(태그|용접선|경로|끝)\]|못 닿음|안 보임|°C" | tee /tmp/tag_show.log
-  if ! python3 - "${ARM_22_MIN:-50}" "${ARM_19_MIN:-250}" "${ARM_19_MAX:-750}" <<'PY'
+  if ! python3 - "${ARM_22_MIN:-50}" "${ARM_19_MIN:-250}" "${ARM_19_MAX:-750}" "$LINE_ARGS " <<'PY'
 import re, sys
 lo22, lo19, hi19 = map(float, sys.argv[1:4])
 t = open("/tmp/tag_show.log").read()
@@ -90,8 +90,10 @@ if not m:
     print("[팔 점검] 경로 계산 실패 (못 닿음/태그 안 보임) -> 안 그음"); sys.exit(1)
 pts = [tuple(map(float, x)) for x in re.findall(r"\(([\d.]+),([\d.]+)\)", m.group(2))]
 p19 = [p for p, _ in pts]; pv = [v for _, v in pts]
-print(f"[팔 점검] 19번 {min(p19):.0f}~{max(p19):.0f} (허용 {lo19:.0f}~{hi19:.0f}), {m.group(1)}번 {min(pv):.0f}~{max(pv):.0f} (22번 하한 {lo22:.0f})")
-bad = min(p19) < lo19 or max(p19) > hi19 or (m.group(1) == "22" and min(pv) < lo22)
+# tag_line.py 는 경로를 늘 "(19,21)" 로 찍지만 둘째 값은 위아래 서보(기본 --vert 22)다
+vj = "21" if re.search(r"--vert\s+21", sys.argv[4]) else "22"
+print(f"[팔 점검] 19번 {min(p19):.0f}~{max(p19):.0f} (허용 {lo19:.0f}~{hi19:.0f}), {vj}번 {min(pv):.0f}~{max(pv):.0f} (22번 하한 {lo22:.0f})")
+bad = min(p19) < lo19 or max(p19) > hi19 or (vj == "22" and min(pv) < lo22)
 sys.exit(1 if bad else 0)
 PY
   then
