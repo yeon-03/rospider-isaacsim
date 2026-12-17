@@ -86,11 +86,12 @@ if [ "$REC" = 1 ]; then
 fi
 # 팔 범위 점검 (가까이 붙을 때 기본으로 켬): 레이저 끈 채로 계산만 해서, 서보가 끝까지 가는 경로면 긋지 않음
 # 서보가 기구 끝에 닿은 채로 힘을 주면 모터가 탐. 범위는 ARM_22_MIN / ARM_19_MIN / ARM_19_MAX 로 바꿈
+# 22번 하한 86: 2026-12-17 0.20m 긋기 기록에서 22번이 명령 75~83 에도 실제 85 에서 안 움직임 (끝에 닿음). servo22_floor.py 로 다시 잴 것
 SEAM=${SEAM:-1}   # 1: 긋기 전에 카메라로 모서리(용접선)를 직접 찾아 그 위치로 긋기 (seam_find.py). 0: 태그에서 10.5cm 아래 가정
 [ "$SEAM" = 1 ] && ARM_CHECK=1   # 모서리 찾기는 팔 점검(레이저 자세) 뒤에 함
 if [ "${ARM_CHECK:-$(python3 -c "print(1 if $ZT < 0.30 else 0)")}" = 1 ]; then
   python3 -u ~/laser/tag_line.py --show $LINE_ARGS 2>&1 | grep -E "^\[(태그|용접선|경로|끝)\]|못 닿음|안 보임|°C" | tee /tmp/tag_show.log
-  if ! python3 - "${ARM_22_MIN:-50}" "${ARM_19_MIN:-250}" "${ARM_19_MAX:-750}" "$LINE_ARGS " <<'PY'
+  if ! python3 - "${ARM_22_MIN:-86}" "${ARM_19_MIN:-250}" "${ARM_19_MAX:-750}" "$LINE_ARGS " <<'PY'
 import re, sys
 lo22, lo19, hi19 = map(float, sys.argv[1:4])
 t = open("/tmp/tag_show.log").read()
