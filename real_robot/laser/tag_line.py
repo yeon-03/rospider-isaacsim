@@ -35,6 +35,7 @@ ap.add_argument("--weave_shape", choices=["zigzag", "eight", "circle"], default=
 ap.add_argument("--weave_pitch_cm", type=float, default=1.2, help="위빙 한 번(위-아래-위)에 앞으로 가는 거리 [cm]")
 ap.add_argument("--weave_pts", type=int, default=8, help="위빙 한 번을 나누는 점 수")
 ap.add_argument("--lead_cm", type=float, default=1.0)
+ap.add_argument("--reverse", action="store_true", help="왼쪽 끝에서 오른쪽 끝으로 (22번이 올라가는 구간에서 걸렸다 튀어서, 내려가는 쪽이 많게, 2026-12-18)")
 ap.add_argument("--end_off", action="store_true", help="마지막 명령 뒤 기다리기 전에 레이저 끔 (끝에서 위로 튀는 것 방지)")
 ap.add_argument("--secs", type=float, default=None, help="긋는 시간 [s] (기본: 직선 8, 위빙 14)")
 ap.add_argument("--measure_s", type=float, default=1.5)
@@ -198,7 +199,9 @@ def sweep(seg, secs, tag):
 
 
 try:
-    if not a.halves:
+    if a.reverse:   # 왼쪽 끝(도움닫기) -> 오른쪽 끝
+        sweep(path[:0:-1], a.secs, "한 번에, 왼쪽부터")
+    elif not a.halves:
         sweep(path[:-1], a.secs, "한 번에")
     else:
         # 양 끝 -> 가운데로 반씩. 21번은 가운데가 가장 낮아서 이렇게 하면 내려가는 쪽으로만 움직인다
