@@ -79,7 +79,7 @@ if not cli.wait_for_service(timeout_sec=3):
 
 def pos_publishers():
     rclpy.spin_once(n, timeout_sec=0.05)
-    return [f"{i.node_name}" for i in n.get_publishers_info_by_topic(POS_TOPIC)]
+    return [f"{i.node_name}" for i in n.get_publishers_info_by_topic(POS_TOPIC) if i.node_name != "hold20"]  # hold20: 20번 고정 (팔), 다리 아님
 
 
 def wait_clear(secs):
