@@ -35,6 +35,7 @@ ap.add_argument("--weave_shape", choices=["zigzag", "eight", "circle"], default=
 ap.add_argument("--weave_pitch_cm", type=float, default=1.2, help="위빙 한 번(위-아래-위)에 앞으로 가는 거리 [cm]")
 ap.add_argument("--weave_pts", type=int, default=8, help="위빙 한 번을 나누는 점 수")
 ap.add_argument("--lead_cm", type=float, default=1.0)
+ap.add_argument("--end_off", action="store_true", help="마지막 명령 뒤 기다리기 전에 레이저 끔 (끝에서 위로 튀는 것 방지)")
 ap.add_argument("--secs", type=float, default=None, help="긋는 시간 [s] (기본: 직선 8, 위빙 14)")
 ap.add_argument("--measure_s", type=float, default=1.5)
 ap.add_argument("--pose19", action="store_true", help="19번도 laser_pose.json 값으로 (기본: 지금 위치 유지)")
@@ -185,6 +186,8 @@ def sweep(seg, secs, tag):
         if a.log:
             log.append((k, round(p19), round(p21), io.read(K.PAN)[0], r21, round(corr + bias)))
         time.sleep(max(0.0, t0 + k * dt - time.monotonic()))
+    if a.end_off:               # 끝 대기 동안 22번이 밀린 칸을 한 번에 따라잡아 위로 튐 (2026-12-18) -> 먼저 끔
+        io.laser(False)
     time.sleep(dt + 0.1)        # 마지막 구간을 다 움직일 때까지 (19번은 명령보다 늦게 따라옴)
     io.laser(False)
     if a.log:
