@@ -6,7 +6,8 @@
 
 규칙 (--period 마다 위치·온도 읽기)
   - 목표에서 --band 칸 안에서 밀린 것: 그 자리를 새 명령으로 (안 싸움)
-  - --band 칸보다 처짐: 목표(--target)로 되돌림
+  - 받아들인 자리에서 --band 칸보다 처짐: 목표(--target)로 한 번 밀고, 다음 주기에도 못 갔으면 그 자리를 받아들임
+    (목표 492 에 실제 485 로 7칸 모자란 채 계속 밀어 1분에 28→48°C, 2026-12-18)
   - 온도 --stop_c 이상: 더 명령 안 하고 끝 (온도 감시가 토크를 풀었는데 다시 걸면 안 됨)
 읽기는 1초에 한 번 (버스를 자주 읽으면 걷기 루프가 서보 응답 불량으로 멈춤, 2026-12-13).
 
@@ -62,9 +63,10 @@ T = a.target if a.target is not None else p
 t0 = time.time()
 while pub.get_subscription_count() == 0 and time.time() - t0 < 5:
     rclpy.spin_once(n, timeout_sec=0.05)
-cmd = T; move(cmd, 0.8)
+cmd = T; base = T; pushed = True; move(cmd, 0.8)
 print(f"[hold20] {a.id}번 목표 {T} (지금 {p}, {t}°C), 허용 ±{a.band}칸, {a.stop_c:.0f}°C 이상이면 끝", flush=True)
 last_print = 0
+time.sleep(1.0)                          # 0.8s 이동이 끝난 뒤 첫 확인
 try:
     while True:
         time.sleep(a.period)
@@ -72,10 +74,15 @@ try:
         if p is None:
             continue
         if t is not None and t >= a.stop_c:
-            print(f"[hold20] {t}°C >= {a.stop_c:.0f} -> 명령 멈추고 끝 (토크 풀기는 온도 감시가)", flush=True)
+            move(p)                      # 실제 위치로 명령해서 버티기 멈춤
+            print(f"[hold20] {t}°C >= {a.stop_c:.0f} -> 실제 {p}로 명령하고 끝 (토크 풀기는 온도 감시가)", flush=True)
             break
-        if abs(p - T) > a.band:
-            new = T                      # 많이 처짐 -> 목표로
+        if pushed:                       # 앞 주기에 목표로 밀었음
+            pushed = False
+            new = p if abs(p - T) >= a.dead else T   # 목표에 못 감 -> 실제 위치 받아들임 (계속 밀면 탐)
+            base = new
+        elif abs(p - base) > a.band:
+            new = T; base = T; pushed = True         # 받아들인 자리에서 많이 처짐 -> 목표로 한 번 밀기
         elif abs(p - cmd) >= a.dead:
             new = p                      # 조금 밀림 -> 그 자리 (안 싸움)
         else:
