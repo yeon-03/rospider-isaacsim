@@ -3,7 +3,7 @@
 
 로봇(또는 같은 와이파이·같은 ROS_DOMAIN_ID 의 노트북)에서:
   source /opt/ros/humble/setup.bash; source ~/ros2_ws/install/setup.bash; export ROS_DOMAIN_ID=10
-  python3 ~/dashboard/dashboard.py            # 브라우저: http://<로봇 IP>:8000
+  python3 ~/dashboard/dashboard.py            # 브라우저: http://<로봇 IP>:8765
   python3 dashboard.py --demo                 # ROS 없이 가짜 데이터로 화면만 확인
 
 보는 것 (모두 구독만 하고, 로봇에 명령은 보내지 않음):
@@ -350,7 +350,7 @@ def clean(d):
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("--port", type=int, default=8000)
+    ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--demo", action="store_true", help="ROS 없이 가짜 데이터로 화면 확인")
     a = ap.parse_args()
     srv = ThreadingHTTPServer(("0.0.0.0", a.port), H); srv.daemon_threads = True

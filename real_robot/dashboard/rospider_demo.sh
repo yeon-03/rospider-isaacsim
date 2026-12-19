@@ -8,7 +8,7 @@
 # 대시보드는 이 스크립트로 돌릴 때만 켜지고, 끝나면 엔터 한 번으로 끈다 (로봇 공용).
 ROBOT_IP=${ROBOT_IP:-10.30.13.147}; ROBOT_USER=${ROBOT_USER:-ubuntu}
 CMD="DASH=1 ${CMD:-bash ~/laser/weld_full.sh}"
-URL="http://$ROBOT_IP:8000"
+URL="http://$ROBOT_IP:8765"
 if [ "$1" = install ]; then   # 처음 한 번: 레포 파일을 로봇에 올림
   D=$(cd "$(dirname "$0")" && pwd); R=$D/..
   ssh "$ROBOT_USER@$ROBOT_IP" "mkdir -p ~/dashboard ~/laser ~/aruco_stop" &&
