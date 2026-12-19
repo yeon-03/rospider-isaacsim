@@ -14,7 +14,7 @@ DEG = 0.24
 BASE_Z, L1, L2 = 0.195, 0.08, 0.08
 PAN, J20, J21, J22, J23 = 19, 20, 21, 22, 23
 LASER_ID, LASER_ON, LASER_OFF = 24, 33, 60
-P20 = 500                       # 20번은 고정, 응답 없음 -> 수직 가정
+P20 = 500                       # 20번 위치. 기본은 수직 가정, tag_line.py 가 실제로 읽은 값으로 바꿈 (K.P20 = ...)
 RAY_FILE = os.path.expanduser("~/laser/laser_ray.json")
 POSE_FILE = os.path.expanduser("~/laser/laser_pose.json")
 SEAM_CM = 10.5                  # 작은 태그 중심 -> 용접선 (판 바꿈, 실측 2026-12-14. 전에는 8.5)
@@ -39,7 +39,9 @@ L4_CAM = (urdf((-0.0417060266977644, 0.0, 0.04484841187764), (0, 0, -math.pi / 2
           @ urdf((0, 0, 0), (-math.pi / 2, 0, -math.pi / 2)))
 
 
-def link4(p19, p21, p22, p20=P20):
+def link4(p19, p21, p22, p20=None):
+    if p20 is None:
+        p20 = P20               # 부를 때의 값 (기본 인자로 두면 나중에 바꾼 P20 이 안 먹음)
     a1 = math.radians(-DEG * (p20 - 500))
     a2 = a1 + math.radians(-DEG * (p21 - 500))
     a3 = a2 + math.radians(-DEG * (p22 - 500))
@@ -68,6 +70,50 @@ def miss(p19, p21, p22, ray, t):
     o, d = world_ray(p19, p21, p22, ray)
     v = t - o
     return v - (v @ d) * d
+
+
+# 레이저가 실제로 찍히는 화면 자리 (640x400). 0.30m 에서 그은 영상 4개에서 바닥의 작은 점 = (337~339, 251~253) (2026-12-19).
+# 위쪽의 크고 번진 빛은 반사광이라 쓰지 말 것. 레이저를 그리퍼에 다시 물리면 다시 잴 것.
+BEAM_UV = (338.5, 252.8)
+
+
+def beam_px(Km, ray, dist=0.37):
+    """레이저가 dist[m] 앞에 맞을 때 카메라 화면의 자리 (u, v). 카메라와 레이저가 둘 다 link4 에 고정이라
+    팔 각도와 상관없이 거의 같은 자리다 (거리에 따라 조금만 바뀜)."""
+    P = np.linalg.inv(L4_CAM) @ np.append(ray[0] + dist * ray[1], 1.0)
+    q = Km @ P[:3]
+    if BEAM_UV is not None:     # 식은 레이저가 link4 원점에서 나온다고 봐서 거리가 달라지면 틀림 (0.44m 에서 7화소) -> 실측값
+        return np.array(BEAM_UV, float)
+    return q[:2] / q[2]
+
+
+def edge_at(img, u, v, half=130, band=45, skip=0):
+    """화면 (u, v) 근처에서 판 안쪽 모서리(위 벽은 어둡고 아래 바닥은 밝음)를 찾아 u 열에서의 높이를 준다
+    -> (모서리 v, 화면 기울기, 직선에 맞은 열 비율) 또는 None. skip: u 에서 이만큼 안쪽 열은 안 씀 (레이저 빛)."""
+    import cv2
+    H, W = img.shape[:2]
+    g = cv2.GaussianBlur(img[:, :, 2], (0, 0), 2).astype(np.float32)      # 빨간 채널: 초록 레이저 영향이 적음
+    dy = cv2.Sobel(g, cv2.CV_32F, 0, 1, ksize=5)
+    r0, r1 = int(max(2, v - band)), int(min(H - 3, v + band)); p = []
+    for x in range(int(max(3, u - half)), int(min(W - 3, u + half)), 4):
+        if abs(x - u) >= skip:
+            c = dy[r0:r1 + 1, x]; k = int(np.argmax(c)); d = 0.0
+            if 0 < k < len(c) - 1 and c[k] > 0:
+                q = c[k - 1] - 2 * c[k] + c[k + 1]; d = 0.5 * (c[k - 1] - c[k + 1]) / q if q else 0.0   # 한 화소보다 잘게
+                p.append((x, r0 + k + d))
+    if len(p) < 20:
+        return None
+    p = np.array(p); rng = np.random.default_rng(0); best = None
+    for _ in range(150):
+        i, j = rng.choice(len(p), 2, replace=False)
+        m = (p[j, 1] - p[i, 1]) / (p[j, 0] - p[i, 0])
+        ok = np.abs(p[:, 1] - p[i, 1] - m * (p[:, 0] - p[i, 0])) < 1.5
+        if abs(m) < 0.4 and (best is None or ok.sum() > best.sum()):
+            best = ok
+    if best is None or best.mean() < 0.6:
+        return None
+    m, b = np.polyfit(p[best, 0], p[best, 1], 1)
+    return float(m * u + b), float(m), float(best.mean())
 
 
 def solve(t, fixed, ray, p19, pv, vert=21, iters=20):

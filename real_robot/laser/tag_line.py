@@ -38,6 +38,8 @@ ap.add_argument("--lead_cm", type=float, default=1.0)
 ap.add_argument("--reverse", action="store_true", help="왼쪽 끝에서 오른쪽 끝으로 (22번이 올라가는 구간에서 걸렸다 튀어서, 내려가는 쪽이 많게, 2026-12-18)")
 ap.add_argument("--sync19", action="store_true", help="위아래 서보를 19번 실제 위치에 맞춰 보냄 (19번이 늦어서 시작 처지고 끝 올라가는 것, 2026-12-19)")
 ap.add_argument("--pan_lead", type=float, default=0, help="--sync19: 19번 명령을 진행 방향으로 이 칸 앞서 보냄 (19번이 ~5칸 못 미쳐 서는 것 보상)")
+ap.add_argument("--kick", type=float, default=0, help="--sync19: 올라가는 구간에서 위아래 서보의 실제 위치를 0.08초마다 읽고, 모자랄 때만 실제보다 이 칸 위로 짧게 밂 (4 추천). "
+                "한 번에 그어도 올라가는 쪽에서 걸렸다 튀지 않음: 처짐 최대 2.4칸 -> 1칸 (2026-12-19)")
 ap.add_argument("--start_move", type=float, default=2, help="--sync19: 19번이 시작 위치에서 이 칸 이상 움직이면 레이저 켬")
 ap.add_argument("--sync_tail", type=float, default=1.5, help="--sync19: 마지막 명령 뒤 19번이 끝점에 올 때까지 레이저 켜고 기다리는 최대 [s]")
 ap.add_argument("--end_off", action="store_true", help="마지막 명령 뒤 기다리기 전에 레이저 끔 (끝에서 위로 튀는 것 방지)")
@@ -56,6 +58,10 @@ ap.add_argument("--lift_bias", type=float, default=3.0,
                 help="위아래 서보가 올라가는 구간에서 더 보낼 칸 (드는 쪽은 1~2칸 못 미침 -> 끝부분이 낮게 끊겨 보였음)")
 ap.add_argument("--fb_max", type=float, default=10, help="위아래 서보 보정 최대 [칸]")
 ap.add_argument("--approach", type=float, default=6, help="시작점에 갈 때 위아래 서보를 이만큼 위에서 내려오게 [칸]")
+ap.add_argument("--scan", type=int, default=0, help="긋기 전에 레이저 끈 채 이 개수만큼 멈춰서, 카메라로 본 판 모서리에 레이저 자리가 오게 위아래 서보를 맞춤 (7 추천). "
+                "높이·기울기 옵션(--off_up --level --tilt_cm)과 팔 각도 오차의 영향이 없어짐 (2026-12-19)")
+ap.add_argument("--scan_px", type=float, default=0.0, help="--scan: 레이저를 모서리보다 화면에서 이만큼 위로 [화소] (1 화소 ≈ 1mm)")
+ap.add_argument("--p20", type=float, default=None, help="20번(어깨) 위치를 직접 줌 (기본: 실제로 읽은 값. 500 이면 2026-12-19 까지의 수직 가정)")
 ap.add_argument("--show", action="store_true")
 ap.add_argument("--dry", action="store_true")
 a = ap.parse_args()
@@ -90,6 +96,19 @@ tc, Rc, nt = tg
 
 # 2. 팔 좌표로
 cur = {i: (io.read(i)[0] or pose[i]) for i in (K.PAN, K.J21, K.J22)}
+# 20번이 처지면 19번 회전축도 같이 기울어서, 수직(500)으로 계산하면 선 양 끝이 처짐 (478 이면 약 2.5mm, 2026-12-19 계산)
+p20 = a.p20
+if p20 is None:
+    p20 = io.read(K.J20)[0]
+    if p20 is None:
+        p20 = io.read(K.J20)[0]      # 한 번 놓친 것이면 다시
+    if p20 is None:
+        print("[20번] 응답 없음 -> 500(수직)으로 가정", flush=True)
+    elif abs(p20 - 500) > 60:        # 14° 넘게 기욺: 읽기 오류이거나 어깨가 빠진 것
+        done(f"20번 위치 {p20}: 500 에서 너무 멂. 어깨를 세우고 다시", 1)
+if p20 is not None:
+    K.P20 = p20
+print(f"[20번] 계산에 쓴 위치 {K.P20:.0f}", flush=True)
 Tc = K.link4(cur[K.PAN], cur[K.J21], cur[K.J22]) @ K.L4_CAM
 R = Tc[:3, :3]
 tag = R @ tc + Tc[:3, 3]
@@ -153,6 +172,56 @@ for s in ss:
     if sol is None:
         done(f"용접선 {s*100:+.1f}cm 지점에 레이저가 못 닿음", 1)
     path.append(sol); x = sol
+if a.scan:
+    # 계산(태그·팔 각도)만 믿으면 21번이 3칸 처진 것만으로 6mm 낮아지고, 태그 각도가 2° 틀리면 한쪽 끝만 내려간다 (2026-12-19).
+    # 레이저와 카메라가 같은 링크에 붙어 있어서 레이저가 맞는 화면 자리는 거의 일정함 -> 그 자리에 실제 모서리가 오게 맞춘다.
+    if a.vert != 22:
+        done("--scan 은 --vert 22 에서만", 1)
+    base, x = [], (cur[K.PAN], cur[VJ])
+    for s in np.linspace(-half - lead, half, max(5, a.scan)):
+        sol = K.solve(seam + s * d, pose[FIX], ray, *x, vert=VJ)
+        if sol is None:
+            done(f"용접선 {s*100:+.1f}cm 지점에 레이저가 못 닿음", 1)
+        base.append((s, *sol)); x = sol
+    base = np.array(base); line22 = lambda p: float(np.interp(p, base[:, 1], base[:, 2]))
+    got, dlt = [], 0.0
+    for s, b19, b22 in base:
+        c19, c22, best, why = b19, b22 + dlt, None, "서보 응답 없음"
+        for it in range(4):
+            io.send(0.6, [(K.PAN, c19), (VJ, c22)]); io.spin(1.0)
+            q = {i: io.read(i)[0] for i in (K.PAN, K.J21, K.J22)}
+            if None in q.values():
+                continue
+            M = K.link4(q[K.PAN], q[K.J21], q[K.J22]); dist = float(np.linalg.norm(seam + s * d - M[:3, 3])); e = []
+            for _ in range(3):
+                img = io.frame(time.monotonic())
+                if img is None:
+                    continue
+                Km = io.Kmat(img); u, v = K.beam_px(Km, ray, dist); r = K.edge_at(img, u, v)
+                if r:
+                    e.append(v - r[0] + a.scan_px)      # + 면 레이저가 모서리보다 아래
+            if not e:
+                why = "모서리 안 보임"; break
+            depth = (np.linalg.inv(K.L4_CAM) @ np.append(ray[0] + dist * ray[1], 1.0))[2]
+            gain = Km[1, 1] * math.radians(K.DEG) * dist / depth        # 22번 한 칸에 모서리가 화면에서 움직이는 화소
+            err = float(np.median(e)); need = q[K.J22] + err / gain
+            if best is None or abs(err) < abs(best[2]):
+                best = (q[K.PAN], need - line22(q[K.PAN]), err)
+            if abs(err) < 0.7 * gain:
+                break
+            c19, c22 = q[K.PAN], c22 + err / gain                       # 19번은 선 자리에 그대로 (못 미친 채 밀면 뜨거워짐)
+        # 22번은 한두 칸짜리 명령에 안 움직일 때가 있음 -> 조금 남았으면 남은 화소를 칸으로 바꿔 더한 값(need)을 그대로 씀
+        if best and abs(best[2]) < 2.5 * gain:
+            got.append(best); dlt = best[1]
+        else:
+            print(f"[모서리 맞춤] {s*100:+.1f}cm 지점 실패: " + (f"{best[2]:+.1f} 화소 남음" if best else why), flush=True)
+    print("[모서리 맞춤] 19번: 계산보다 더할 칸 (남은 화소) " + " ".join(f"{p}:{k:+.1f}({e:+.1f})" for p, k, e in got), flush=True)
+    if len(got) < max(5, len(base) - 1):
+        done(f"모서리 맞춤 {len(got)}/{len(base)}곳만 됨: 안 그음", 1)
+    g = np.array(got); fit = np.polyfit(g[:, 0] - 500, g[:, 1], 2); left = g[:, 1] - np.polyval(fit, g[:, 0] - 500)
+    if np.abs(left).max() > 1.5 or np.abs(g[:, 1]).max() > 25:
+        done(f"모서리 맞춤 값이 고르지 않음 (최대 {np.abs(left).max():.1f}칸 어긋남, 보정 최대 {np.abs(g[:, 1]).max():.0f}칸): 안 그음", 1)
+    path = [(p, v + float(np.polyval(fit, p - 500))) for p, v in path]
 print("[경로] (19,21): " + " ".join(f"({p:.0f},{q:.0f})" for p, q in path), flush=True)
 if a.verify:   # 왼쪽 끝 · 가운데 · 오른쪽 끝을 쏴서 카메라로 점 위치 확인 (긋지 않음)
     for name, k in (("오른쪽 끝", 1), ("가운데", 1 + n // 2), ("왼쪽 끝", len(path) - 2)):
@@ -215,6 +284,48 @@ def sweep_sync19(seg, dt, t0):
             print(f"  {k:2d}: 19 {c19}/{r} -> {VJ} {t}", flush=True)
 
 
+def sweep_kick(seg, dt, t0):
+    """--sync19 --kick: 19번은 시간표대로, 위아래 서보는 19번 실제 위치의 높이로.
+    올라가는 작은 명령은 4~5칸 벌어질 때까지 안 움직이다 한 번에 튄다 (102 에 붙어 있다 105, 2026-12-19)
+    -> 모자랄 때만 실제 위치 + kick 으로 짧게 밀고, 닿으면 실제 위치로 명령해 세운다 (계속 밀지 않아 덜 뜨거움)."""
+    xs = np.array([s[0] for s in seg], float); ys = np.array([s[1] for s in seg], float)
+    o = np.argsort(xs); xs, ys = xs[o], ys[o]
+    vj = lambda r: float(np.interp(r, xs, ys))
+    step = 3.0 if seg[-1][0] >= seg[0][0] else -3.0
+    lead = math.copysign(a.pan_lead, step)
+    r19, rv = io.read(K.PAN)[0] or seg[0][0], io.read(VJ)[0] or seg[0][1]
+    start19, lit, k, last, log, stuck, r_old = r19, a.dry, 0, None, [], 0, rv
+    end, t = t0 + dt * (len(seg) - 1), time.monotonic()
+    while t < end or (abs(r19 - seg[-1][0]) > 2 and t < end + a.sync_tail):
+        want = min(len(seg) - 1, int((t - t0) / dt) + 1)
+        if want > k:
+            k = want; io.send(dt, [(K.PAN, seg[k][0] + lead)])
+        r19 = io.read(K.PAN)[0] or r19; rv = io.read(VJ)[0] or rv     # 한 번 놓치면 앞 값 그대로
+        if not lit and abs(r19 - start19) >= a.start_move:
+            io.send(0.4, [(K.LASER_ID, K.LASER_ON)]); lit = True      # io.laser 는 0.6초 멈춰서 여기서는 안 씀
+        tgt = vj(r19)
+        if vj(r19 + step) > tgt + 0.05:
+            stuck = stuck + 1 if tgt - rv >= 0.5 and rv == r_old else 0
+            push = tgt - rv >= 0.5
+            cmd = rv + a.kick + min(4, stuck // 4) if push else rv    # 0.3초 넘게 안 움직이면 한 칸씩 더 (3칸으로는 아예 안 움직였음)
+        else:
+            cmd, push = tgt, False
+        if round(cmd) != last or push:
+            last = round(cmd); io.send(0.08, [(VJ, cmd)])
+        r_old = rv; log.append((r19, tgt, rv))
+        # 민 뒤에는 0.015초마다 읽어 움직이기 시작하면 바로 세움: 0.08초 기다리면 2칸(4mm)씩 튐 (2026-12-19, 22번만 시험 12회: 2칸 튐 2번 -> 0번)
+        while push and time.monotonic() < t + 0.065:
+            time.sleep(0.015); b = io.read(VJ)[0] or rv
+            if b != rv:
+                last = b; io.send(0.02, [(VJ, b)]); break
+        time.sleep(max(0.0, t + 0.08 - time.monotonic())); t = time.monotonic()
+    io.laser(False)
+    e = np.array([v - g for _, g, v in log])
+    print(f"[긋기 오차] {VJ}번 실제-목표: 평균 {e.mean():+.1f}, 최소 {e.min():+.1f}, 최대 {e.max():+.1f}칸 ({len(e)}번 읽음)", flush=True)
+    if a.log:
+        print("[기록 kick] 19실제:목표/실제 " + " ".join(f"{r}:{g:.1f}/{v}" for r, g, v in log[::3]), flush=True)
+
+
 def sweep(seg, secs, tag):
     """seg 의 첫 점(유격 없애는 도움닫기 점)으로 가서 레이저 켜고 끝 점까지.
     21번은 팔 무게를 드는 쪽으로 1~2칸씩 올리라는 명령에는 안 움직인다 (2026-12-13 기록: 명령 440->446 동안 실제 440).
@@ -230,7 +341,7 @@ def sweep(seg, secs, tag):
     dt = secs / (len(seg) - 1); t0 = time.monotonic()
     log, corr, r21 = [], 0.0, None
     if a.sync19:
-        sweep_sync19(seg, dt, t0)
+        (sweep_kick if a.kick else sweep_sync19)(seg, dt, t0)
         return
     for k, (p19, p21) in enumerate(seg[1:], 1):
         if a.fb and r21 is not None:
@@ -261,9 +372,11 @@ try:
     else:
         # 양 끝 -> 가운데로 반씩. 21번은 가운데가 가장 낮아서 이렇게 하면 내려가는 쪽으로만 움직인다
         # (팔 무게와 같은 방향이라 잘 따라감. 올라가는 쪽은 끊어서 따라가 선이 처져 보였음)
-        c = 1 + n // 2
-        sweep(path[:c + 1], a.secs / 2, "오른쪽 끝->가운데")
-        sweep(path[:c - 1:-1], a.secs / 2, "왼쪽 끝->가운데")
+        c = 1 + n // 2; m = 0
+        if a.scan:       # 22번이 내려가기만 하게 가장 낮은 곳에서 나눔. 19번이 5칸쯤 못 미쳐 서서 가운데가 비지 않게 조금씩 지나침
+            c = 1 + int(np.clip(np.argmin([v for _, v in path[1:-1]]), n // 5, n - n // 5)); m = 2
+        sweep(path[:c + 1 + m], a.secs * (c + m) / (n + 2), "오른쪽 끝->가운데")
+        sweep(path[:c - 1 - m:-1], a.secs * (n + 2 - c + m) / (n + 2), "왼쪽 끝->가운데")
 finally:
     io.laser(False)
     io.send(1.0, list(pose.items())); time.sleep(1.1)

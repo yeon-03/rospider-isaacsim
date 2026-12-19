@@ -29,7 +29,13 @@ for t in 1 2 3; do
   if grep -q "배터리 ?" $LOG; then wait $P; sleep 2; continue; fi
   if grep -q "카메라 OK" $LOG; then
     pgrep -f "hold2[0].py" >/dev/null || { setsid bash -c "source /opt/ros/humble/setup.bash; source ~/ros2_ws/install/setup.bash; export ROS_DOMAIN_ID=10; exec python3 -u ~/laser/hold20.py --target ${T20:-492}" > /tmp/hold20.log 2>&1 < /dev/null & }
-    setsid bash ~/laser/cam_keep.sh > /tmp/cam_keep.log 2>&1 < /dev/null &
+    pgrep -f "cam_kee[p].sh" >/dev/null || setsid bash ~/laser/cam_keep.sh > /tmp/cam_keep.log 2>&1 < /dev/null &
+    # 카메라를 다시 켜면 먼저 떠 있던 대시보드가 영상을 못 받을 때가 있음 -> 영상이 안 들어오면 대시보드만 다시 켬 (2026-12-19)
+    if [ "${DASH:-0}" = 1 ]; then ( sleep 5; curl -s -m 3 localhost:8765/state | grep -q '"cam_ok": false' || exit 0
+      pkill -f "dashboard/dashboar[d].py"; sleep 1; cd ~/dashboard || exit
+      source /opt/ros/humble/setup.bash; source ~/ros2_ws/install/setup.bash; export ROS_DOMAIN_ID=10
+      exec setsid python3 -u ~/dashboard/dashboard.py ) > ~/run_logs/dashboard.log 2>&1 < /dev/null &
+    fi
   fi
   wait $P; break
 done
