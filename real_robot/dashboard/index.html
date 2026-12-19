@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><title>RoSpider 대시보드</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--bg:#f4f6f8;--card:#fff;--line:#e3e7ec;--tx:#1f2328;--sub:#6b7480;--blue:#0969da;--green:#1a9f5a;--orange:#e5732a;--red:#d93b30}
+*{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--bg);color:var(--tx);font-family:"Pretendard","Noto Sans KR","Noto Sans CJK KR",system-ui,sans-serif}
+.top{display:flex;align-items:center;gap:18px;padding:14px 22px 10px}
+.top h1{font-size:22px;margin:0;font-weight:700;letter-spacing:-.3px}.top h1 b{color:var(--blue)}
+.top .sp{flex:1}.chip{display:flex;align-items:center;gap:7px;font-size:14px;color:var(--sub);background:var(--card);border:1px solid var(--line);border-radius:999px;padding:6px 12px}
+.chip b{color:var(--tx);font-weight:600}.dot{width:8px;height:8px;border-radius:50%;background:#b7bec7}.dot.on{background:var(--green)}.dot.bad{background:var(--red)}
+.grid{display:grid;grid-template-columns:1.25fr 1fr;gap:14px;padding:0 22px 18px;height:calc(100% - 62px)}
+.col{display:flex;flex-direction:column;gap:14px;min-height:0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;min-height:0}
+.ttl{font-size:13px;color:var(--sub);margin:0 0 10px;display:flex;justify-content:space-between;align-items:center}
+.ttl b{color:var(--tx);font-size:15px;font-weight:600}
+.cam{position:relative;border-radius:10px;overflow:hidden;background:#1d2127;aspect-ratio:16/10}
+.cam img{width:100%;height:100%;object-fit:contain;display:block}
+.cam .none{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#9aa3ad;font-size:14px}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:14px;min-height:0}
+.kv{display:grid;grid-template-columns:auto 1fr;gap:8px 14px;font-size:14px;align-items:baseline}
+.kv span{color:var(--sub)}.kv b{font-variant-numeric:tabular-nums;font-weight:600}
+.tag{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:8px}
+.tag h4{margin:0 0 6px;font-size:14px;display:flex;gap:8px;align-items:center}.tag .sw{width:10px;height:10px;border-radius:3px}
+.tag.off{opacity:.4}
+.steps{display:flex;align-items:center;gap:0}
+.st{flex:1;display:flex;flex-direction:column;align-items:center;gap:6px;font-size:14px;color:var(--sub);position:relative}
+.st i{width:30px;height:30px;border-radius:50%;border:2px solid #cfd5dc;background:#fff;display:flex;align-items:center;justify-content:center;font-style:normal;font-size:13px;font-weight:700;color:#9aa3ad;z-index:1}
+.st.done i{background:var(--green);border-color:var(--green);color:#fff}.st.now i{background:var(--blue);border-color:var(--blue);color:#fff;box-shadow:0 0 0 6px rgba(9,105,218,.15)}
+.st.now{color:var(--tx);font-weight:700}.st.done{color:var(--tx)}
+.st:not(:last-child)::after{content:"";position:absolute;top:15px;left:calc(50% + 18px);right:calc(-50% + 18px);height:2px;background:#dfe3e8}
+.st.done:not(:last-child)::after{background:var(--green)}
+.big{font-size:13px;color:var(--sub);margin-top:10px;text-align:center}.big b{color:var(--tx);font-size:15px}
+canvas{width:100%;display:block}
+.temps{display:grid;grid-template-columns:repeat(6,1fr);gap:6px}
+.tc{border-radius:8px;padding:6px 4px;text-align:center;font-size:11px;color:#3b434d;background:#eef1f4}
+.tc b{display:block;font-size:15px;font-variant-numeric:tabular-nums}
+.bars .b{display:grid;grid-template-columns:42px 1fr 64px;align-items:center;gap:8px;font-size:13px;margin:6px 0;color:var(--sub)}
+.bars .tr{height:8px;border-radius:4px;background:#eef1f4;position:relative;overflow:hidden}
+.bars .tr .f{position:absolute;top:0;bottom:0;background:var(--blue);border-radius:4px}
+.bars .tr::before{content:"";position:absolute;left:50%;top:0;bottom:0;width:1px;background:#c9d0d8}
+.bars .v{text-align:right;color:var(--tx);font-variant-numeric:tabular-nums}
+.laser{display:flex;align-items:center;gap:10px;font-size:15px;font-weight:600;margin-top:10px}
+.laser .lp{width:14px;height:14px;border-radius:50%;background:#cfd5dc}.laser.on .lp{background:#22c55e;box-shadow:0 0 12px #22c55e}
+.small{font-size:12px;color:var(--sub)}
+</style></head><body>
+<div class="top">
+  <h1><b>RoSpider</b> 실시간 대시보드</h1>
+  <div class="sp"></div>
+  <div class="chip"><span class="dot" id="dRos"></span>ROS <b id="tRos">-</b></div>
+  <div class="chip"><span class="dot" id="dCam"></span>카메라 <b id="tFps">-</b></div>
+  <div class="chip">배터리 <b id="tBat">-</b></div>
+  <div class="chip">경과 <b id="tEl">-</b></div>
+</div>
+<div class="grid">
+ <div class="col">
+  <div class="card" style="flex:1.6;display:flex;flex-direction:column">
+   <div class="ttl"><b>로봇 카메라</b><span id="camSrc">AprilTag 인식 표시</span></div>
+   <div class="cam" style="flex:1;aspect-ratio:auto"><img id="rgb" src="/rgb.mjpg" alt=""><div class="none" id="rgbNone">영상 기다리는 중</div></div>
+  </div>
+  <div class="row" style="flex:1">
+   <div class="card" style="display:flex;flex-direction:column">
+    <div class="ttl"><b>뎁스</b><span>가운데 <b id="tDep">-</b></span></div>
+    <div class="cam" style="flex:1;aspect-ratio:auto"><img id="dep" src="/depth.mjpg" alt=""></div>
+    <div class="small" style="margin-top:6px">0.15 m보다 가까우면 값이 없음 (검게 표시)</div>
+   </div>
+   <div class="card">
+    <div class="ttl"><b>마커</b><span id="poseSrc">-</span></div>
+    <div class="tag" id="tag2"><h4><span class="sw" style="background:#3cc85a"></span>큰 마커 · ID 2 <span class="small">벽, 15 cm</span></h4>
+     <div class="kv"><span>거리</span><b id="z2">-</b><span>좌우</span><b id="l2">-</b><span>방향</span><b id="y2">-</b></div></div>
+    <div class="tag" id="tag1"><h4><span class="sw" style="background:#e5782a"></span>작은 마커 · ID 1 <span class="small">판, 3.5 cm</span></h4>
+     <div class="kv"><span>거리</span><b id="z1">-</b><span>좌우</span><b id="l1">-</b><span>방향</span><b id="y1">-</b></div></div>
+   </div>
+  </div>
+ </div>
+ <div class="col">
+  <div class="card">
+   <div class="ttl"><b>판단 단계</b><span id="nodes" class="small">-</span></div>
+   <div class="steps" id="steps"></div>
+   <div class="big" id="stageTxt">-</div>
+  </div>
+  <div class="card" style="flex:1.2;display:flex;flex-direction:column">
+   <div class="ttl"><b>코스 맵</b><span>마커로 추정한 위치 · <b id="tPos">-</b></span></div>
+   <div style="flex:1;min-height:0;display:flex;align-items:center"><canvas id="map"></canvas></div>
+  </div>
+  <div class="row" style="flex:1">
+   <div class="card">
+    <div class="ttl"><b>서보 온도</b><span id="tMax">-</span></div>
+    <div class="temps" id="temps"></div>
+    <div class="small" style="margin-top:8px">1–18 다리 · 19–23 팔 · 24 레이저 · <span id="tLim">50</span>°C 넘으면 토크 풂</div>
+   </div>
+   <div class="card">
+    <div class="ttl"><b>이동 명령</b><span class="small">/aruco_stop/cmd</span></div>
+    <div class="bars">
+     <div class="b">앞뒤<div class="tr"><div class="f" id="bvx"></div></div><span class="v" id="vx">-</span></div>
+     <div class="b">좌우<div class="tr"><div class="f" id="bvy"></div></div><span class="v" id="vy">-</span></div>
+     <div class="b">회전<div class="tr"><div class="f" id="bwz"></div></div><span class="v" id="wz">-</span></div>
+    </div>
+    <div class="ttl" style="margin-top:12px"><b>기울기</b><span class="small">IMU</span></div>
+    <div class="kv"><span>롤</span><b id="roll">-</b><span>피치</span><b id="pitch">-</b></div>
+    <div class="laser" id="laser"><span class="lp"></span><span id="laserTxt">레이저 꺼짐</span></div>
+   </div>
+  </div>
+ </div>
+</div>
+<script>
+const STEPS=["보행","인식","위치 보정","용접"];
+const ORDER={"대기":-1,"보행":0,"인식":1,"위치 보정":2,"앉기":2.5,"용접":3,"완료":4};
+const DESC={"대기":"시작 대기","보행":"강화학습 정책으로 걷는 중","인식":"큰 마커를 보며 판으로 접근","위치 보정":"작은 마커로 각도 · 좌우 · 거리 맞추는 중","앉기":"자리 확정, 천천히 앉는 중","용접":"레이저로 용접선 따라가는 중","완료":"용접 완료"};
+const $=id=>document.getElementById(id);
+$("steps").innerHTML=STEPS.map((s,i)=>`<div class="st" id="st${i}"><i>${i+1}</i>${s}</div>`).join("");
+let C=null;fetch("/course.json").then(r=>r.json()).then(j=>{C=j;draw(null)});
+const cv=$("map"),g=cv.getContext("2d");
+function draw(s){
+ if(!C)return;const W=cv.clientWidth,H=Math.round(W*(C.W+30)/(C.L+40));
+ const dpr=devicePixelRatio||1;if(cv.width!=W*dpr||cv.height!=H*dpr){cv.width=W*dpr;cv.height=H*dpr;cv.style.height=H+"px"}
+ g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,W,H);
+ const k=W/(C.L+40),X=x=>(x+10)*k,Y=y=>(y+C.W/2+15)*k;
+ const rr=(x0,y0,x1,y1,c,r)=>{g.fillStyle=c;g.beginPath();g.roundRect(X(x0),Y(y0),(x1-x0)*k,(y1-y0)*k,r||3);g.fill()};
+ rr(0,-C.W/2,C.L,C.W/2,"#f3d9e3",6);                        // 바닥(분홍 폼)
+ rr(C.bump[0],-C.W/2,C.bump[1],C.W/2,"#f2c94c");
+ g.strokeStyle="#2b2f36";g.lineWidth=k*4;for(let i=0;i<5;i++){g.beginPath();const y=-C.W/2+i*C.W/5+C.W/10;g.moveTo(X(C.bump[0]+6),Y(y));g.lineTo(X(C.bump[1]-6),Y(y+8));g.stroke()}
+ C.pipes.forEach(p=>rr(p-2.5,-C.W/2+4,p+2.5,C.W/2-4,"#8b939e",3));
+ for(let i=0;i<3;i++)rr(C.stairs[i],-C.W/2,C.stairs[i+1],C.W/2,["#5b8fc9","#4a80bd","#3d72af"][i],2);
+ rr(C.platform[0],-C.W/2,C.platform[1],C.W/2,"#d9c3a0",3);
+ rr(C.jig[0],-C.W/2+8,C.jig[1],C.W/2-8,"#aab1ba",3);
+ rr(C.plate_x-1.2,-C.W/2+8,C.plate_x+1.2,C.W/2-8,"#7e8792",1);
+ g.fillStyle="#e5782a";g.fillRect(X(C.small.x)-3,Y(C.small.y)-5,6,10);
+ rr(C.L+3,-C.W/2,C.L+9,C.W/2,"#c7ccd3",2);g.fillStyle="#3cc85a";g.fillRect(X(C.big.x)-3,Y(C.big.y)-9,6,18);
+ g.font="12px sans-serif";g.fillStyle="#6b7480";g.textAlign="center";
+ [["출발",12],["방지턱",(C.bump[0]+C.bump[1])/2],["배관",(C.pipes[0]+C.pipes[1])/2],["계단",155],["용접판",220]].forEach(([t,x])=>g.fillText(t,X(x),Y(C.W/2)+14));
+ if(!s)return;
+ const tr=s.trail||[];if(tr.length>1){g.strokeStyle="rgba(9,105,218,.45)";g.lineWidth=3;g.setLineDash([5,4]);g.beginPath();tr.forEach((p,i)=>i?g.lineTo(X(p[0]),Y(p[1])):g.moveTo(X(p[0]),Y(p[1])));g.stroke();g.setLineDash([])}
+ const p=s.pose;if(p){const fresh=s.now-p.t<1.5;const x=X(p.x),y=Y(p.y);
+  if(fresh){g.fillStyle="rgba(9,105,218,.15)";g.beginPath();g.arc(x,y,18,0,7);g.fill()}
+  g.fillStyle=fresh?"#0969da":"#9aa3ad";g.beginPath();g.arc(x,y,8,0,7);g.fill();g.strokeStyle="#fff";g.lineWidth=2.5;g.stroke()}
+}
+function fmt(v,u,d=2){return v==null?"-":(+v).toFixed(d)+u}
+function bar(id,v,m){const e=$(id),f=Math.max(-1,Math.min(1,v/m));e.style.left=(f<0?50+50*f:50)+"%";e.style.width=Math.abs(50*f)+"%"}
+function tcol(t,lim){if(t==null)return"#eef1f4";const f=Math.max(0,Math.min(1,(t-30)/(lim-30)));const a=[[226,240,233],[252,236,200],[250,200,190]];const i=f<.5?0:1,u=f<.5?f*2:(f-.5)*2;return`rgb(${a[i].map((c,j)=>Math.round(c+(a[i+1][j]-c)*u)).join(",")})`}
+function upd(s){
+ $("dRos").className="dot "+(s.ros?"on":"");$("tRos").textContent=s.ros?"연결":"데모";
+ $("dCam").className="dot "+(s.cam_ok?"on":"bad");$("tFps").textContent=s.cam_ok?s.fps+" fps":"끊김";$("rgbNone").style.display=s.cam_ok?"none":"flex";
+ $("tBat").textContent=s.battery==null?"-":s.battery.toFixed(2)+" V";
+ const el=Math.floor(s.now-s.t0);$("tEl").textContent=Math.floor(el/60)+":"+String(el%60).padStart(2,"0");
+ $("tDep").textContent=s.depth_mm==null?"없음":(s.depth_mm/1000).toFixed(2)+" m";
+ [["2","z2","l2","y2"],["1","z1","l1","y1"]].forEach(([id,z,l,y])=>{const t=s.tags[id];$("tag"+id).className="tag"+(t?"":" off");
+  $(z).textContent=t?t.z.toFixed(2)+" m":"안 보임";$(l).textContent=t?(t.lat*100).toFixed(1)+" cm":"-";$(y).textContent=t?t.yaw.toFixed(1)+"°":"-"});
+ $("poseSrc").textContent=s.pose?"위치 기준: "+s.pose.src:"마커 찾는 중";
+ $("tPos").textContent=s.pose?`${(s.pose.x/100).toFixed(2)} m`:"-";
+ const o=ORDER[s.stage]??-1;STEPS.forEach((_,i)=>{$("st"+i).className="st"+(i<o?" done":Math.floor(o)==i?" now":"")});
+ $("stageTxt").innerHTML=`<b>${s.stage}</b> · ${DESC[s.stage]||""}`;
+ $("nodes").textContent=s.nodes.length?s.nodes.join(" · "):"노드 없음";
+ const c=s.cmd_fresh?s.cmd:[0,0,0];$("vx").textContent=c[0].toFixed(2)+" m/s";$("vy").textContent=c[1].toFixed(2)+" m/s";$("wz").textContent=c[2].toFixed(2)+" r/s";
+ bar("bvx",c[0],.2);bar("bvy",c[1],.1);bar("bwz",c[2],.5);
+ $("roll").textContent=s.imu?s.imu[0].toFixed(1)+"°":"-";$("pitch").textContent=s.imu?s.imu[1].toFixed(1)+"°":"-";
+ $("laser").className="laser"+(s.laser?" on":"");$("laserTxt").textContent=s.laser?"레이저 켜짐 · 용접 중":"레이저 꺼짐";
+ const lim=s.temp_limit||50;$("tLim").textContent=lim;let mx=null,mi=null;
+ $("temps").innerHTML=Array.from({length:24},(_,i)=>{const t=s.temps[String(i+1)];if(t!=null&&(mx==null||t>mx)){mx=t;mi=i+1}
+  return`<div class="tc" style="background:${tcol(t,lim)}">${i+1}<b>${t==null?"-":Math.round(t)}</b></div>`}).join("");
+ $("tMax").innerHTML=mx==null?"temp_guard 꺼짐":`최고 <b>${mx}°C</b> (${mi}번)`;
+ draw(s);
+}
+const es=new EventSource("/events");es.onmessage=e=>upd(JSON.parse(e.data));
+addEventListener("resize",()=>draw(null));
+</script></body></html>
