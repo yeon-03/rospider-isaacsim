@@ -11,6 +11,12 @@ H21=${H21:-92}; H22=${H22:-}   # 환경변수로 바꿀 수 있음
 source /opt/ros/humble/setup.bash; source ~/ros2_ws/install/setup.bash; export ROS_DOMAIN_ID=10
 L=~/run_logs; mkdir -p $L
 
+# 대시보드: DASH=1 일 때만 켬 (로봇을 다른 조도 쓰므로 기본은 안 켬. 노트북의 rospider_demo.sh 가 DASH=1 로 실행)
+if [ "${DASH:-0}" = 1 ] && [ -f ~/dashboard/dashboard.py ] && ! pgrep -f "dashboard/dashboard.py" >/dev/null; then
+  setsid python3 ~/dashboard/dashboard.py > ~/run_logs/dashboard.log 2>&1 < /dev/null &
+  echo "[준비] 대시보드 켬: http://$(hostname -I | awk '{print $1}'):8765"
+fi
+
 pkill -f xf_mic
 cd ~/rl3p && ./walk.sh setup || { echo "walk.sh setup 실패"; exit 1; }
 ros2 daemon stop >/dev/null 2>&1; ros2 daemon start >/dev/null 2>&1   # stop_ros 뒤 데몬이 망가져 ros2 topic 이 바로 실패함 (2026-12-18)

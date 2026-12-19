@@ -19,12 +19,17 @@ ap.add_argument("--period", type=float, default=0.0, help="한 바퀴 다 읽은
 ap.add_argument("--gap", type=float, default=0.5,
                 help="서보 하나 읽고 다음 서보까지 쉬는 시간 [s]. 한꺼번에 읽으면 걷기 코드가 응답을 놓쳐 멈춤 (2026-12-13)")
 ap.add_argument("--quiet", action="store_true", help="한 바퀴마다 최고 온도 출력 안 함")
+ap.add_argument("--no_pub", action="store_true", help="온도를 /rospider/servo_temps 로 내보내지 않음 (대시보드용, 서보를 더 읽지는 않음)")
 a = ap.parse_args()
 ids = [int(x) for x in a.ids.split(",") if x]
 
 rclpy.init(); n = rclpy.create_node("temp_guard")
 cli = n.create_client(GetBusServoState, "/ros_robot_controller/bus_servo/get_state")
 pub = n.create_publisher(SetBusServoState, "/ros_robot_controller/bus_servo/set_state", 10)
+from std_msgs.msg import String
+import json
+tpub = None if a.no_pub else n.create_publisher(String, "/rospider/servo_temps", 10)
+last_t = {}
 if not cli.wait_for_service(timeout_sec=5):
     raise SystemExit("서보 노드 없음")
 
@@ -48,7 +53,9 @@ try:
         for i in ids:
             t = temp(i)
             if t is not None:
-                temps[i] = t
+                temps[i] = t; last_t[i] = t
+                if tpub is not None:
+                    tpub.publish(String(data=json.dumps({"temps": last_t, "limit": a.limit})))
                 if t >= a.limit:
                     unload(i)
                     print(f"[guard] {time.strftime('%H:%M:%S')} 토크 풂: {i}번 {t}°C", flush=True)
