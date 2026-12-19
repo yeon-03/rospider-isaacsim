@@ -184,6 +184,8 @@ function upd(s){
  $("tMax").innerHTML=mx==null?"temp_guard 꺼짐":`최고 <b>${mx}°C</b> (${mi}번)`;
  draw(s);
 }
+// 대시보드가 다시 켜지면 영상도 다시 붙기
+["rgb","dep"].forEach(id=>{const e=$(id),src=e.getAttribute("src");e.onerror=()=>setTimeout(()=>{e.src=src+"?t="+Date.now()},1500)});
 const es=new EventSource("/events");es.onmessage=e=>upd(JSON.parse(e.data));
 addEventListener("resize",()=>draw(null));
 </script></body></html>

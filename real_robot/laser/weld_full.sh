@@ -16,6 +16,12 @@ if [ -z "$mv" ] || [ "$mv" -lt $(python3 -c "print(int($MIN_V*1000))") ]; then
 fi
 echo "[준비] 배터리 $mv mV"
 
+# 대시보드 같이 켜기 (이미 떠 있으면 그대로 둠, DASH=0 이면 안 켬). 브라우저: http://<로봇 IP>:8000
+if [ "${DASH:-1}" != 0 ] && [ -f ~/dashboard/dashboard.py ] && ! pgrep -f "dashboard/dashboard.py" >/dev/null; then
+  setsid python3 ~/dashboard/dashboard.py > ~/run_logs/dashboard.log 2>&1 < /dev/null &
+  echo "[준비] 대시보드 켬: http://$(hostname -I | awk '{print $1}'):8000"
+fi
+
 guard(){ pkill -f temp_guard.py; bash ~/laser/guard_on.sh >/dev/null; echo "[준비] 온도 감시 켬 (50°C 이상 바로 토크 풂)"; }
 
 echo "===== 1~2단계: 걷기 + 위치 보정 (19번 가운데 맞춤 포함) ====="

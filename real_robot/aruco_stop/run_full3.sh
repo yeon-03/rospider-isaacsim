@@ -11,6 +11,12 @@ H21=${H21:-92}; H22=${H22:-}   # 환경변수로 바꿀 수 있음
 source /opt/ros/humble/setup.bash; source ~/ros2_ws/install/setup.bash; export ROS_DOMAIN_ID=10
 L=~/run_logs; mkdir -p $L
 
+# 대시보드 같이 켜기 (이미 떠 있으면 그대로 둠, DASH=0 이면 안 켬). 브라우저: http://<로봇 IP>:8000
+if [ "${DASH:-1}" != 0 ] && [ -f ~/dashboard/dashboard.py ] && ! pgrep -f "dashboard/dashboard.py" >/dev/null; then
+  setsid python3 ~/dashboard/dashboard.py > ~/run_logs/dashboard.log 2>&1 < /dev/null &
+  echo "[준비] 대시보드 켬: http://$(hostname -I | awk '{print $1}'):8000"
+fi
+
 pkill -f xf_mic
 cd ~/rl3p && ./walk.sh setup || { echo "walk.sh setup 실패"; exit 1; }
 
