@@ -111,10 +111,10 @@ $("steps").innerHTML=STEPS.map((s,i)=>`<div class="st" id="st${i}"><i>${i+1}</i>
 let C=null;fetch("/course.json").then(r=>r.json()).then(j=>{C=j;draw(null)});
 const cv=$("map"),g=cv.getContext("2d");
 function draw(s){
- if(!C)return;const W=cv.clientWidth,H=Math.round(W*(C.W+46)/(C.L+30));
+ if(!C)return;const W=cv.clientWidth,H=Math.round(W*(C.W+62)/(C.L+30));
  const dpr=devicePixelRatio||1;if(cv.width!=W*dpr||cv.height!=H*dpr){cv.width=W*dpr;cv.height=H*dpr;cv.style.height=H+"px"}
  g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,W,H);
- const k=W/(C.L+30),X=x=>(x+8)*k,Y=y=>(y+C.W/2+20)*k,top=-C.W/2,bot=C.W/2;
+ const k=W/(C.L+30),X=x=>(x+8)*k,Y=y=>(y+C.W/2+34)*k,top=-C.W/2,bot=C.W/2;
  const R=(x0,y0,x1,y1,f,r=0,st)=>{g.beginPath();g.roundRect(X(x0),Y(y0),(x1-x0)*k,(y1-y0)*k,r);if(f){g.fillStyle=f;g.fill()}if(st){g.strokeStyle=st;g.lineWidth=1;g.stroke()}};
  // 바닥
  g.save();g.shadowColor="rgba(20,30,40,.08)";g.shadowBlur=14;g.shadowOffsetY=3;R(0,top,C.L,bot,"#fbfbfc",10);g.restore();

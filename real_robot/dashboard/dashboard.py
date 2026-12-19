@@ -102,21 +102,25 @@ def process_rgb(img, tags, K, stamp):
         col = (60, 200, 90) if i == BIG_ID else (40, 120, 230)
         cv2.polylines(img, [c.astype(np.int32)], True, col, 3)
         cv2.putText(img, f"ID{i} {z:.2f}m", (int(c[:, 0].min()), int(c[:, 1].min()) - 8), cv2.FONT_HERSHEY_SIMPLEX, 0.6, col, 2)
+    # 로봇은 코스를 따라 직진만 함. 멀리 있는 큰 마커의 좌우 값은 흔들림이 커서 맵에는 안 씀(가운데 선).
+    # 좌우는 판 앞(작은 마커 0.8 m 안)에서만 반영.
     pose = None
-    if SMALL_ID in found and found[SMALL_ID]["z"] < 1.2:
+    if SMALL_ID in found and found[SMALL_ID]["z"] < 0.8:
         f = found[SMALL_ID]; pose = (COURSE["small"]["x"] - f["z"] * 100, COURSE["small"]["y"] + LAT_SIGN * f["lat"] * 100, "작은 마커")
     elif BIG_ID in found:
-        f = found[BIG_ID]; pose = (COURSE["big"]["x"] - f["z"] * 100, COURSE["big"]["y"] + LAT_SIGN * f["lat"] * 100, "큰 마커")
+        f = found[BIG_ID]; pose = (COURSE["big"]["x"] - f["z"] * 100, 0.0, "큰 마커")
     with S.lock:
         S.s["tags"] = {str(k): dict(v, t=stamp) for k, v in found.items()} or {k: v for k, v in S.s["tags"].items() if stamp - v["t"] < 1.0}
         if pose:
             old = S.s["pose"]
+            x, y = pose[0], pose[1]
             if old and stamp - old["t"] < 2:
-                pose = (old["x"] * .6 + pose[0] * .4, old["y"] * .6 + pose[1] * .4, pose[2])
-            x = max(0, min(COURSE["L"] + 5, pose[0])); y = max(-COURSE["W"] / 2, min(COURSE["W"] / 2, pose[1]))
+                if abs(x - old["x"]) > 40: x = old["x"]          # 한 번에 40 cm 넘게 튀면 무시
+                x = old["x"] * .7 + x * .3; y = old["y"] * .8 + y * .2
+            x = max(0, min(COURSE["L"] + 5, x)); y = max(-COURSE["W"] / 2 + 10, min(COURSE["W"] / 2 - 10, y))
             S.s["pose"] = {"x": round(x, 1), "y": round(y, 1), "src": pose[2], "t": stamp}
             tr = S.s["trail"]
-            if not tr or math.hypot(tr[-1][0] - x, tr[-1][1] - y) > 2: tr.append([round(x, 1), round(y, 1)]); del tr[:-300]
+            if not tr or abs(tr[-1][0] - x) > 3 or abs(tr[-1][1] - y) > 3: tr.append([round(x, 1), round(y, 1)]); del tr[:-300]
     return img
 
 
