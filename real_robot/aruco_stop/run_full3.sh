@@ -19,6 +19,7 @@ fi
 
 pkill -f xf_mic
 cd ~/rl3p && ./walk.sh setup || { echo "walk.sh setup 실패"; exit 1; }
+ros2 daemon stop >/dev/null 2>&1; ros2 daemon start >/dev/null 2>&1   # stop_ros 뒤 데몬이 망가져 ros2 topic 이 바로 실패함 (2026-12-18)
 
 cam_ok(){ timeout 5 ros2 topic echo --once --no-arr /depth_cam/rgb/image_raw >/dev/null 2>&1; }
 if ! cam_ok; then
