@@ -36,6 +36,10 @@ ap.add_argument("--weave_pitch_cm", type=float, default=1.2, help="위빙 한 �
 ap.add_argument("--weave_pts", type=int, default=8, help="위빙 한 번을 나누는 점 수")
 ap.add_argument("--lead_cm", type=float, default=1.0)
 ap.add_argument("--reverse", action="store_true", help="왼쪽 끝에서 오른쪽 끝으로 (22번이 올라가는 구간에서 걸렸다 튀어서, 내려가는 쪽이 많게, 2026-12-18)")
+ap.add_argument("--sync19", action="store_true", help="위아래 서보를 19번 실제 위치에 맞춰 보냄 (19번이 늦어서 시작 처지고 끝 올라가는 것, 2026-12-19)")
+ap.add_argument("--pan_lead", type=float, default=0, help="--sync19: 19번 명령을 진행 방향으로 이 칸 앞서 보냄 (19번이 ~5칸 못 미쳐 서는 것 보상)")
+ap.add_argument("--start_move", type=float, default=2, help="--sync19: 19번이 시작 위치에서 이 칸 이상 움직이면 레이저 켬")
+ap.add_argument("--sync_tail", type=float, default=1.5, help="--sync19: 마지막 명령 뒤 19번이 끝점에 올 때까지 레이저 켜고 기다리는 최대 [s]")
 ap.add_argument("--end_off", action="store_true", help="마지막 명령 뒤 기다리기 전에 레이저 끔 (끝에서 위로 튀는 것 방지)")
 ap.add_argument("--secs", type=float, default=None, help="긋는 시간 [s] (기본: 직선 8, 위빙 14)")
 ap.add_argument("--measure_s", type=float, default=1.5)
@@ -163,6 +167,54 @@ if a.verify:   # 왼쪽 끝 · 가운데 · 오른쪽 끝을 쏴서 카메라로
 if a.show:
     done("[끝] --show: 계산만 함")
 
+def sweep_sync19(seg, dt, t0):
+    """--sync19: 위아래 서보(VJ)를 시간표가 아니라 19번 '실제' 위치에 맞춰 보낸다.
+    19번은 시작에서 1초쯤 안 움직이고 내내 뒤처지는데 22번은 시간표대로 먼저 가서, 긋는 방향과 상관없이
+    시작은 내려가고 끝은 올라갔음 (2026-12-19). 경로의 (19, VJ) 점들로 19 -> VJ 값을 보간해서,
+    레이저가 실제로 와 있는 좌우 위치의 높이로 VJ 를 보낸다. 19번 명령은 원래 시간표 그대로.
+    lift_bias 는 '그 자리에서 계획 경로가 올라가는 쪽인지'로 정함 (19번이 멈춰 있을 때 켰다 껐다 하면 떨림)."""
+    xs = np.array([s[0] for s in seg], float); ys = np.array([s[1] for s in seg], float)
+    o = np.argsort(xs); xs, ys = xs[o], ys[o]
+    vj = lambda r: float(np.interp(r, xs, ys))
+    step = 3.0 if seg[-1][0] >= seg[0][0] else -3.0          # 진행 방향으로 3칸 앞
+    rising = lambda r: vj(r + step) > vj(r) + 0.05
+    end19 = seg[-1][0]
+    r19 = io.read(K.PAN)[0]
+    start19, lit = r19, a.dry        # 19번은 명령이 5칸쯤 앞서야 움직여서 시작에서 1초 서 있음 -> 그동안 레이저 끔
+    log = []
+
+    def send_vj(r, d):
+        tgt = vj(r)
+        io.send(d, [(VJ, tgt + (a.lift_bias if rising(r) else 0.0))])
+        return tgt
+
+    for k, (p19, _) in enumerate(seg[1:], 1):
+        r = r19 if r19 is not None else seg[k - 1][0]
+        tgt = vj(r)
+        # 19번은 명령보다 ~5칸 못 미쳐 서고, 차이가 5칸 넘어야 움직여서 멈췄다 12칸씩 튐 (2026-12-19)
+        # -> 진행 방향으로 --pan_lead 칸 앞서 보내면 계속 움직이고 원래 자리 근처에 섬
+        lead = a.pan_lead if step > 0 else -a.pan_lead
+        io.send(dt, [(K.PAN, p19 + lead), (VJ, tgt + (a.lift_bias if rising(r) else 0.0))])
+        time.sleep(max(0.0, t0 + k * dt - 0.03 - time.monotonic()))
+        r19 = io.read(K.PAN)[0]      # 다음 점에 쓸 19번 실제 위치 (~20ms, 원래 읽던 VJ 대신)
+        if not lit and (start19 is None or (r19 is not None and abs(r19 - start19) >= a.start_move)):
+            io.laser(True); lit = True   # 19번이 출발함 (도움닫기 1cm 안이라 선은 안 짧아짐)
+        if a.log:
+            log.append((k, round(p19), r19, round(tgt)))
+        time.sleep(max(0.0, t0 + k * dt - time.monotonic()))
+    # 19번이 끝점에 올 때까지 레이저 켠 채 VJ 를 따라 보냄 (그래야 선이 끝까지 감), 최대 --sync_tail 초
+    t1 = time.monotonic()
+    while r19 is not None and abs(r19 - end19) > 2 and time.monotonic() - t1 < a.sync_tail:
+        send_vj(r19, 0.15); time.sleep(0.12)
+        r19 = io.read(K.PAN)[0]
+    io.laser(False)
+    time.sleep(0.3)
+    if a.log:
+        print("[기록 sync19] k: 19 명령/실제 -> VJ 목표", flush=True)
+        for k, c19, r, t in log:
+            print(f"  {k:2d}: 19 {c19}/{r} -> {VJ} {t}", flush=True)
+
+
 def sweep(seg, secs, tag):
     """seg 의 첫 점(유격 없애는 도움닫기 점)으로 가서 레이저 켜고 끝 점까지.
     21번은 팔 무게를 드는 쪽으로 1~2칸씩 올리라는 명령에는 안 움직인다 (2026-12-13 기록: 명령 440->446 동안 실제 440).
@@ -172,11 +224,14 @@ def sweep(seg, secs, tag):
     io.send(0.6, [(VJ, seg[0][1])]); time.sleep(0.8)
     if a.log:
         print(f"[시작점] {VJ}번 목표 {seg[0][1]:.0f}, 실제 {io.read(VJ)[0]}", flush=True)
-    if not a.dry:
+    if not a.dry and not a.sync19:   # --sync19 는 19번이 실제로 출발한 뒤에 켬 (sweep_sync19)
         io.laser(True)
     print(f"[긋기 {tag}] {secs:.1f}초, 레이저 {'끔(dry)' if a.dry else 'ON'}", flush=True)
     dt = secs / (len(seg) - 1); t0 = time.monotonic()
     log, corr, r21 = [], 0.0, None
+    if a.sync19:
+        sweep_sync19(seg, dt, t0)
+        return
     for k, (p19, p21) in enumerate(seg[1:], 1):
         if a.fb and r21 is not None:
             corr = max(-a.fb_max, min(a.fb_max, corr + a.fb * (seg[k - 1][1] - r21)))

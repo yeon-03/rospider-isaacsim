@@ -2,6 +2,7 @@
 # run_rec.sh - 판 앞에서 시작: 위치 보정 -> 다리 토크 풂 -> 레이저 긋기, 긋기를 VLA 에피소드로 기록 (REC=1)
 #
 # 로봇을 판 정면, 약 25~30cm 앞에 놓고 실행. 걷기 단계는 건너뜀 (SKIP_TRACK=1)
+# 맵 처음 자리에서 걷기부터: SKIP_TRACK= bash ~/run_logs/run_rec.sh  (빈 값이면 weld_fast 가 걷기 단계를 함)
 #   bash ~/run_logs/run_rec.sh
 #   ZT=0.22 LINE_ARGS="--off_up 0.5" bash ~/run_logs/run_rec.sh     # 값 바꿔서
 # 로그: ~/run_logs/wf_rec_MMDD_HHMM.log (최근 것은 wf_rec_last.log), 데이터: ~/laser/dataset/ep_*
@@ -20,7 +21,7 @@
 #   - weld_fast 의 성공 y/n 질문은 백그라운드라 못 받음 -> success=None 으로 저장, 나중에 채움
 LOG=~/run_logs/wf_rec_$(date +%m%d_%H%M).log; ln -sf $LOG ~/run_logs/wf_rec_last.log
 for t in 1 2 3; do
-  REC=1 SKIP_TRACK=1 TOL_Z=${TOL_Z:-0.015} ZT=${ZT:-0.25} SEAM=0 \
+  REC=1 SKIP_TRACK=${SKIP_TRACK-1} TOL_Z=${TOL_Z:-0.015} ZT=${ZT:-0.25} SEAM=0 \
     LINE_ARGS="${LINE_ARGS---off_up 0.5 --level 0 --tilt_cm 0 --seg_cm 0.4 --end_off --reverse}" \
     bash ~/laser/weld_fast.sh > $LOG 2>&1 < /dev/null &
   P=$!
