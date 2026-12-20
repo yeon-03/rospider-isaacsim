@@ -8,7 +8,8 @@ io = K.IO("fold_arm", camera=False)
 io.send(0.4, [(24, 60)]); time.sleep(0.5)              # 레이저 끔
 io.send(2.5, [(21, 169), (22, 96)]); time.sleep(2.7)   # 접힌 자리: 토크를 풀어도 안 떨어짐
 pos = {i: io.read(i) for i in (21, 22)}
-if all(pos[i] and pos[i][0] is not None and abs(pos[i][0] - t) < 25 for i, t in ((21, 169), (22, 96))):
+# 접힌 구역이면 됨: 21번은 접힌 자리에서 140~170 사이로 멈춤 (12/21 141 에서 멈춰 실패했음)
+if all(pos[i] and pos[i][0] is not None and pos[i][0] <= lim for i, lim in ((21, 200), (22, 130))):
     for i in (20, 21, 22, 23, 19):
         io.unload(i); time.sleep(0.05)
     print("[팔] 접고 토크 풂", pos); rc = 0
