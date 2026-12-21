@@ -12,12 +12,14 @@
 용접 장면은 weld_scene.py, 깊이 좌표 변환은 verify_depth_seam.py와 같은 방식.
 IK는 check_ik_reach.py의 격자 자세가 6mm쯤 어긋나서, 여러 시작 자세에서 수치 IK(감쇠 최소제곱)로 푼다. 기울기는 자유.
 몸 위치와 방향은 시뮬 값을 그대로 쓴다 (실물에서는 오도메트리 오차가 더해진다).
+--odom-noise: 제어가 쓰는 몸 위치/방향(body())에 걸음마다 랜덤 오차를 쌓는다(드리프트). 팁 오차와 도착 오차는 실제 값으로 잰다.
 
 실행:
     source env_isaacsim51/bin/activate
     python scripts/auto_weld.py                                    # 창으로 보기
     OMNI_KIT_ACCEPT_EULA=YES python scripts/auto_weld.py --headless --seam-z 0.15 --start-dist 1.0 --save
     OMNI_KIT_ACCEPT_EULA=YES python scripts/auto_weld.py --headless --track --seed 0
+    OMNI_KIT_ACCEPT_EULA=YES python scripts/auto_weld.py --headless --track --seed 0 --odom-noise mid
 """
 import argparse
 import csv
@@ -49,11 +51,12 @@ parser.add_argument("--rand-xy", type=float, default=0.05, help="--seed를 줬�
 parser.add_argument("--rand-yaw", type=float, default=5.0, help="--seed를 줬을 때 시작 방향 오프셋 범위 ±도")
 parser.add_argument("--no-tilt-pref", action="store_true", help="IK에서 기울기를 55° 쪽으로 미는 것을 끔 (비교용)")
 parser.add_argument("--track", action="store_true", help="걷는 동안 카메라로 용접선을 보면서 몇 걸음마다 다시 찾아 목표를 갱신")
+parser.add_argument("--odom-noise", choices=["small", "mid", "large"], help="걸음마다 몸 위치/방향 추정에 랜덤 오차를 쌓음 (크기는 ODOM_NOISE). 랜덤은 --seed로 정함")
 parser.add_argument("--save", action="store_true", help="단계별 손목 카메라 프레임과 전체 화면을 저장")
 parser.add_argument("--out", default=os.path.join(ROOT, "out", "auto_weld"))
 args = parser.parse_args()
 USD = os.path.abspath(args.usd)
-TAG = f"z{args.seam_z * 100:.0f}_d{args.start_dist * 100:.0f}" + (f"_s{args.seed}" if args.seed is not None else "") + ("_notilt" if args.no_tilt_pref else "") + ("_track" if args.track else "")
+TAG = f"z{args.seam_z * 100:.0f}_d{args.start_dist * 100:.0f}" + (f"_s{args.seed}" if args.seed is not None else "") + ("_notilt" if args.no_tilt_pref else "") + ("_track" if args.track else "") + (f"_odom{args.odom_noise}" if args.odom_noise else "")
 if args.gui and args.headless:
     parser.error("--gui와 --headless는 같이 못 씀")
 
@@ -71,11 +74,14 @@ IK_TOL = 0.001          # IK 수렴 판정 (m)
 TILT_PREF_DEG = 55.0    # 용접봉 기울기(수직 아래에서 벗어난 각도)를 될 수 있으면 이 근처로. 눕힐수록 그리퍼가 바닥판에 닿음
 PITCH_PREF = -math.radians(180.0 - TILT_PREF_DEG)   # joint2+3+4 합 (음수가 앞으로 숙임)
 SUCCESS_MAX_MM = 5.0    # 성공 기준: 팁 최대 오차
+SUCCESS_COVER = 0.99    # 성공 기준: 실제 용접선 길이 중 용접한 비율 (탐색에서 찾은 길이가 아니라 실제 선 기준)
 # --track
 TRACK_EVERY_STEPS = 4   # 이만큼 걸을 때마다 다시 찾음 (한 걸음 = 걸음 주기의 절반)
 TRACK_MIN_DIST = 0.5    # 카메라~용접선이 이보다 가까우면 다시 찾지 않고 마지막 좌표를 씀 (m)
 TRACK_SETTLE = 0.3      # 다시 찾기 전에 멈춰서 기다리는 시간 (s)
 TRACK_TIP_CLEAR = 0.05  # 걷는 동안 용접봉 끝을 용접선 높이보다 이만큼은 위에 둠 (m). 가까이서 숙이면 바닥판에 닿음
+# --odom-noise: 한 걸음(걸음 주기의 절반)마다 몸 기준으로 더하는 오차의 표준편차 (앞뒤·옆 m, 방향 도). 정규분포, 평균 0
+ODOM_NOISE = {"small": (0.002, 0.2), "mid": (0.005, 0.5), "large": (0.010, 1.0)}
 
 # 손목 카메라: Aurora930 Pro 사양표 기준 (capture_rgbd.py와 같은 값)
 CAM_W, CAM_H = 640, 400
@@ -85,6 +91,7 @@ DEPTH_MIN, DEPTH_MAX = 0.15, 3.00
 FX = (CAM_W / 2.0) / math.tan(math.radians(CAM_HFOV_DEG / 2.0))
 CX, CY = CAM_W / 2.0, CAM_H / 2.0
 RED_DIFF = 60
+END_GAP_PX = 8          # 양 끝 찾기: 빨강이 이만큼(픽셀) 끊겨도 이어서 본다. 멀리서는 선이 1~2픽셀이라 군데군데 흐려짐
 
 # 걷기 스크립트(rospider_wasd.py)와 같은 서보 게인. USD 드라이브 단위는 degree 기준
 KP, KD, MAX_TORQUE, MAX_VEL_DEG = 1.0, 0.02, 2.0, 400.0
@@ -114,6 +121,56 @@ def detect_seam(rgb, depth):
     r, g, b = (rgb[:, :, i].astype(int) for i in range(3))
     vs, us = np.nonzero((r - g > RED_DIFF) & (r - b > RED_DIFF) & (np.abs(g - b) < 40))
     return us, vs
+
+
+def seam_ends_px(rgb, us, vs):
+    """detect_seam이 찾은 픽셀에 화면 직선을 맞추고, 그 직선을 따라 빨강 양을 더해 양 끝을 다시 구한다.
+    멀리서는 선이 1~2픽셀이라 일부가 흐려져 RED_DIFF를 못 넘는다. 그래서 (1) 직선 옆 몇 픽셀의 빨강을 더한 값으로 보고
+    (2) END_GAP_PX까지 끊긴 구간은 잇고 (3) 끝 픽셀이 덮인 비율로 픽셀보다 잘게 끝을 정한다.
+    반환: [((u, v), 끝이 화면 안에 있는지), ...] 두 개. 연속 픽셀 좌표(픽셀 k는 k~k+1). 못 구하면 None"""
+    if len(us) < 5:
+        return None
+    red = np.clip(rgb[:, :, 0].astype(float) - np.maximum(rgb[:, :, 1], rgb[:, :, 2]), 0.0, None)
+    swap = np.ptp(vs) > np.ptp(us)   # 화면에서 세로에 가까운 선이면 축을 바꿔서 같은 식으로
+    a, b = (vs, us) if swap else (us, vs)
+    if swap:
+        red = red.T
+    keep = np.ones(len(a), dtype=bool)
+    for _ in range(2):
+        k, c = np.polyfit(a[keep], b[keep], 1)
+        res = np.abs(b - (k * a + c))
+        keep = res < 3.0
+        if keep.sum() < 5:
+            return None
+    w = int(math.ceil(res[keep].max())) + 3
+    B, A = red.shape
+    mass = np.zeros(A)
+    for i in range(A):
+        bc = int(round(k * i + c))
+        mass[i] = red[max(0, bc - w):max(0, min(B, bc + w + 1)), i].sum()
+    lo, hi = int(a[keep].min()), int(a[keep].max())
+    inner = mass[lo + 2:hi - 1] if hi - lo > 6 else mass[lo:hi + 1]
+    ref = float(np.median(inner))
+    if ref <= 0.0:
+        return None
+    f = np.clip(mass / ref, 0.0, 1.0)
+
+    def walk(start, step):
+        kk, gap, i = start, 0, start + step
+        while 0 <= i < A and gap < END_GAP_PX:
+            if f[i] >= 0.5:
+                kk, gap = i, 0
+            else:
+                gap += 1
+            i += step
+        nxt = f[kk + step] if 0 <= kk + step < A else 0.0
+        return (kk + f[kk] + nxt) if step > 0 else (kk + 1 - f[kk] - nxt)
+
+    ends = []
+    for ae in (walk(lo, -1), walk(hi, 1)):
+        be = k * (ae - 0.5) + c + 0.5
+        ends.append(((be, ae) if swap else (ae, be), bool(4.0 <= ae <= A - 4.0)))   # 화면 가장자리에서 끊긴 것은 진짜 끝이 아님
+    return ends
 
 
 # ---------------- URDF FK / IK ----------------
@@ -373,7 +430,10 @@ DT = 1.0 / 60.0
 def tick(vx=0.0, wz=0.0, render=False):
     """걸음(vx, wz)과 팔 명령(state['arm'], rad)을 보내고 1/60초 진행"""
     if abs(vx) + abs(wz) > 0:
+        half = int(state["phase"] * 2)
         state["phase"] = (state["phase"] + pose_teach.GAIT_HZ * DT) % 1.0
+        if args.odom_noise and int(state["phase"] * 2) != half:
+            odom_step()
     tg = pose_teach.leg_targets(state["phase"], vx, wz)
     des = np.array([tg[l][k] for l in LEGS for k in range(3)])
     state["q_leg"] += pose_teach.SMOOTH * (des - state["q_leg"])
@@ -396,11 +456,52 @@ def tick(vx=0.0, wz=0.0, render=False):
         raise SystemExit(0)
 
 
-def body():
-    """몸(루트 링크) 위치, 회전 행렬, yaw"""
+def body_true():
+    """몸(루트 링크) 실제 위치, 회전 행렬, yaw (시뮬 값)"""
     pos, quat = robot.get_world_pose()
     R = quat_mat(*[float(v) for v in quat])
     return np.array(pos, dtype=float), R, math.atan2(R[1, 0], R[0, 0])
+
+
+def se2(x, y, th):
+    c, s = math.cos(th), math.sin(th)
+    return np.array([[c, -s, x], [s, c, y], [0.0, 0.0, 1.0]])
+
+
+# --odom-noise: 추정 = ODOM_D ∘ 실제 (평면 변환). 걸음마다 추정 자세 뒤에 몸 기준 오차를 붙인다: 추정 ← 추정 ∘ N
+ODOM_D = np.eye(3)
+odom_rng = np.random.default_rng([args.seed if args.seed is not None else 0, 1])   # 시작 오프셋과 다른 줄기 (같은 seed면 같은 오차 순서)
+odom_info = {"steps": 0}
+
+
+def odom_step():
+    global ODOM_D
+    sxy, syaw = ODOM_NOISE[args.odom_noise]
+    pos, _, yaw = body_true()
+    T = se2(pos[0], pos[1], yaw)
+    dx, dy = odom_rng.normal(0.0, sxy, size=2)
+    N = se2(float(dx), float(dy), math.radians(float(odom_rng.normal(0.0, syaw))))
+    ODOM_D = ODOM_D @ T @ N @ np.linalg.inv(T)
+    odom_info["steps"] += 1
+
+
+def body():
+    """몸(루트 링크) 위치, 회전 행렬, yaw. 제어는 이것만 쓴다. --odom-noise면 드리프트가 쌓인 추정값"""
+    pos, R, yaw = body_true()
+    if not args.odom_noise:
+        return pos, R, yaw
+    th = math.atan2(ODOM_D[1, 0], ODOM_D[0, 0])
+    Rz = np.array([[math.cos(th), -math.sin(th), 0.0], [math.sin(th), math.cos(th), 0.0], [0.0, 0.0, 1.0]])
+    xy = ODOM_D[:2, :2] @ pos[:2] + ODOM_D[:2, 2]
+    R = Rz @ R
+    return np.array([xy[0], xy[1], pos[2]]), R, math.atan2(R[1, 0], R[0, 0])
+
+
+def odom_err():
+    """추정 - 실제: 위치 오차(mm), 방향 오차(도)"""
+    pe, _, ye = body()
+    pt, _, yt = body_true()
+    return float(np.linalg.norm(pe[:2] - pt[:2]) * 1000.0), math.degrees(wrap(ye - yt))
 
 
 def arm_now():
@@ -443,6 +544,9 @@ def measure_seam(name):
     if args.save:
         vis = rgb.copy()
         vis[vs, us] = (0, 255, 0)
+        os.makedirs(os.path.join(args.out, TAG), exist_ok=True)
+        Image.fromarray(rgb).save(os.path.join(args.out, TAG, f"{name}_wrist_raw.png"))   # 표시 안 한 원본 (검출을 따로 확인할 때)
+        np.save(os.path.join(args.out, TAG, f"{name}_depth.npy"), depth.astype(np.float32))
         save_frame(name, vis)
     if len(us) == 0:
         return None, info
@@ -452,6 +556,7 @@ def measure_seam(name):
     info["too_close"] = int((np.isfinite(z) & (z < DEPTH_MIN)).sum())
     if ok.sum() < 20:
         return None, info
+    ends_px = seam_ends_px(rgb, us, vs)
     us, vs, z = us[ok], vs[ok], z[ok]
     # 픽셀 + depth -> 카메라 -> 몸(팔 관절 각도로 FK) -> 월드(몸 위치)
     pc = np.stack([(us + 0.5 - CX) * z / FX, (vs + 0.5 - CY) * z / FX, z], axis=1)
@@ -461,7 +566,26 @@ def measure_seam(name):
     fit = fit_line(pw)
     if fit is None:
         return None, info
-    info.update({"p0": fit[0], "p1": fit[1], "used": fit[2], "cam_dist": float(z.mean())})
+    p0, p1 = fit[0], fit[1]
+    info["ext_mm"], info["in0"], info["in1"] = [0.0, 0.0], False, False
+    if ends_px is not None:
+        # 화면에서 다시 구한 양 끝(픽셀)을 지나는 광선이 위에서 맞춘 3D 직선과 가장 가까운 점을 끝점으로 쓴다
+        d = (p1 - p0) / np.linalg.norm(p1 - p0)
+        o = pos + R @ p_cam
+        new = []
+        for (u_e, v_e), _ in ends_px:
+            e = R @ (R_cam @ np.array([(u_e - CX) / FX, (v_e - CY) / FX, 1.0]))
+            wv = p0 - o
+            den = (d @ d) * (e @ e) - (d @ e) ** 2
+            new.append(p0 + ((d @ e) * (e @ wv) - (e @ e) * (d @ wv)) / den * d if den > 1e-9 else None)
+        if new[0] is not None and new[1] is not None:
+            inside = [ends_px[0][1], ends_px[1][1]]
+            if (new[1] - new[0]) @ d < 0:
+                new, inside = new[::-1], inside[::-1]
+            info["in0"], info["in1"] = inside
+            info["ext_mm"] = [float((p0 - new[0]) @ d * 1000.0), float((new[1] - p1) @ d * 1000.0)]   # 양 끝을 얼마나 늘렸나 (+가 바깥쪽)
+            p0, p1 = new
+    info.update({"p0": p0, "p1": p1, "used": fit[2], "cam_dist": float(z.mean())})
     return info, info
 
 
@@ -482,7 +606,7 @@ def finish():
     print(f"AUTO {'단계':<8} | {'결과':<4} | {'시간(s)':>7} | 내용", flush=True)
     for name, ok, text, dt in rows:
         print(f"AUTO {name:<8} | {'성공' if ok else '실패':<4} | {dt:>8.1f} | {text}", flush=True)
-    print(f"AUTO 전체: {'성공' if ok_all else '실패'} (기준: 끝까지 가고 팁 최대 오차 {SUCCESS_MAX_MM:.0f}mm 이하), 총 {state['t']:.1f}s (시뮬 시간)", flush=True)
+    print(f"AUTO 전체: {'성공' if ok_all else '실패'} (기준: 실제 용접선의 {SUCCESS_COVER * 100:.0f}% 이상 용접하고 팁 최대 오차 {SUCCESS_MAX_MM:.0f}mm 이하), 총 {state['t']:.1f}s (시뮬 시간)", flush=True)
     os.makedirs(args.out, exist_ok=True)
     if video is not None:
         video.release()
@@ -520,8 +644,8 @@ P0, P1 = m1["p0"], m1["p1"]
 if P0[1] > P1[1]:   # 시작점은 y가 작은 쪽으로 정함
     P0, P1 = P1, P0
 e0, e1 = min(np.linalg.norm(P0 - TRUE_A), np.linalg.norm(P0 - TRUE_B)), min(np.linalg.norm(P1 - TRUE_A), np.linalg.norm(P1 - TRUE_B))
-rows.append(("1 탐색", True, f"픽셀 {m1['used']}개, 카메라~선 {m1['cam_dist']:.2f}m, 찾은 길이 {np.linalg.norm(P1 - P0) * 100:.1f}cm, 양 끝점 오차 {e0 * 1000:.1f} / {e1 * 1000:.1f}mm", state["t"] - t0))
-result["search"] = {"p0": P0.tolist(), "p1": P1.tolist(), "end_err_mm": [e0 * 1000, e1 * 1000]}
+rows.append(("1 탐색", True, f"픽셀 {m1['used']}개, 카메라~선 {m1['cam_dist']:.2f}m, 찾은 길이 {np.linalg.norm(P1 - P0) * 100:.1f}cm (끝 보정 {m1['ext_mm'][0]:+.1f} / {m1['ext_mm'][1]:+.1f}mm), 양 끝점 오차 {e0 * 1000:.1f} / {e1 * 1000:.1f}mm", state["t"] - t0))
+result["search"] = {"p0": P0.tolist(), "p1": P1.tolist(), "end_err_mm": [e0 * 1000, e1 * 1000], "ext_mm": m1["ext_mm"], "length_cm": float(np.linalg.norm(P1 - P0) * 100)}
 print("AUTO 1 탐색 끝:", rows[-1][2], flush=True)
 
 # ---------------- 2. 접근 ----------------
@@ -656,10 +780,29 @@ while state["t"] - t0 < WALK_TIMEOUT:
 for _ in range(90):   # 멈춰서 1.5초
     tick()
 pos, _, yaw = body()
+# 실제 용접선으로 정한 목표 자리와 실제 몸 위치 비교 (set_goal과 같은 식)
+pt, _, yt = body_true()
+mid_t = (TRUE_A + TRUE_B) / 2.0
+u_t = (TRUE_B - TRUE_A)[:2] / np.linalg.norm((TRUE_B - TRUE_A)[:2])
+n_t = np.array([-u_t[1], u_t[0]])
+if (pt[:2] - mid_t[:2]) @ n_t < 0:
+    n_t = -n_t
+goal_t = mid_t[:2] + n_t * (STANDOFF + SHOULDER_X)
+d_t = goal_t - pt[:2]
+oe = odom_err()
 walk_text = f"목표 {np.round(goal_xy, 3).tolist()}, 도착 {np.round(pos[:2], 3).tolist()} (오차 {np.linalg.norm(goal_xy - pos[:2]) * 100:.1f}cm, 방향 오차 {math.degrees(wrap(goal_yaw - yaw)):.1f}°)"
 result["walk"] = {"goal_xy": goal_xy.tolist(), "final_xy": pos[:2].tolist(), "yaw_err_deg": math.degrees(wrap(goal_yaw - yaw)),
                   "fwd_err_cm": float((goal_xy - pos[:2]) @ head_dir) * 100.0, "lat_err_cm": float((goal_xy - pos[:2]) @ np.array([-head_dir[1], head_dir[0]])) * 100.0,
-                  "stop_checks": tries, "phase": phase_name, "time_s": round(state["t"] - t0, 2)}   # stop_checks: 멈춰서 다시 잰 횟수 (2 이상이면 모자라서 더 간 것)
+                  "stop_checks": tries, "phase": phase_name, "time_s": round(state["t"] - t0, 2),   # stop_checks: 멈춰서 다시 잰 횟수 (2 이상이면 모자라서 더 간 것)
+                  # 실제 값: 실제 용접선 기준 목표 자리와 실제 몸 위치 (--odom-noise가 없으면 위 값과 거의 같음)
+                  "true_goal_xy": goal_t.tolist(), "true_final_xy": pt[:2].tolist(), "true_err_cm": float(np.linalg.norm(d_t) * 100.0),
+                  "true_fwd_err_cm": float(d_t @ -n_t) * 100.0, "true_lat_err_cm": float(d_t @ np.array([n_t[1], -n_t[0]])) * 100.0,
+                  "true_yaw_err_deg": math.degrees(wrap(math.atan2(n_t[1], n_t[0]) + math.pi - yt))}
+walk_text += f", 실제 선 기준 도착 오차 {np.linalg.norm(d_t) * 100:.1f}cm"
+if args.odom_noise:
+    result["odom"] = {"level": args.odom_noise, "sigma_xy_m": ODOM_NOISE[args.odom_noise][0], "sigma_yaw_deg": ODOM_NOISE[args.odom_noise][1],
+                      "steps": odom_info["steps"], "arrive_pos_err_mm": oe[0], "arrive_yaw_err_deg": oe[1]}
+    walk_text += f", 오도메트리 {odom_info['steps']}걸음 드리프트 {oe[0]:.0f}mm / {oe[1]:+.1f}°"
 if args.track:
     result["track"] = track_log
     n_upd = sum(r["updated"] for r in track_log)
@@ -698,6 +841,37 @@ def reach_range(a, b):
         hi = k
     return ss[lo], ss[hi], q_lo, L
 
+
+# 탐색은 멀리서(0.8m쯤) 본 거라 용접선이 1~2픽셀이고 끝이 흐려서 양 끝점이 몇 mm~1cm 어긋난다.
+# 도착한 자리에서 카메라로 양 끝을 하나씩 가까이서 보고 끝점을 다시 잡는다 (직선 위치는 3번 재측정에서 고침)
+stage_now[0] = "2 접근(끝점 확인)"
+end_log = []
+for i in (0, 1):
+    P_est = P1 if i else P0
+    pos, R, _ = body()
+    move_arm(look_arm(R.T @ (P_est - pos)), hold=0.5)
+    m, info = measure_seam(f"2_end{i}")
+    rec = {"end": i, "updated": False}
+    if m is None:
+        rec["reason"] = f"못 찾음 (빨간 픽셀 {info['pixels']}개, depth 유효 {info['valid']}개, 15cm 미만 {info.get('too_close', 0)}개)"
+    else:
+        p_new, inside = min(((m["p0"], m["in0"]), (m["p1"], m["in1"])), key=lambda c: float(np.linalg.norm(c[0] - P_est)))
+        rec["cam_dist_m"] = round(m["cam_dist"], 3)
+        if not inside:
+            rec["reason"] = "끝이 화면 밖"
+        elif np.linalg.norm(p_new - P_est) > 0.15:
+            rec["reason"] = f"탐색 좌표와 {np.linalg.norm(p_new - P_est) * 100:.0f}cm 차이라 안 씀"
+        else:
+            rec.update({"updated": True, "shift_mm": float(np.linalg.norm(p_new - P_est) * 1000),
+                        "err_mm": float(min(np.linalg.norm(p_new - TRUE_A), np.linalg.norm(p_new - TRUE_B)) * 1000)})
+            if i:
+                P1 = p_new
+            else:
+                P0 = p_new
+    end_log.append(rec)
+    print(f"AUTO 끝점 {'끝' if i else '시작'}: " + (f"카메라~선 {rec['cam_dist_m']:.2f}m, {rec['shift_mm']:.1f}mm 고침 (끝점 오차 {rec['err_mm']:.1f}mm)" if rec["updated"] else f"탐색 좌표 그대로: {rec['reason']}"), flush=True)
+result["end_refine"] = end_log
+walk_text += ", 끝점 다시 봄: " + " / ".join(f"{r['shift_mm']:.1f}mm 고침" if r["updated"] else f"그대로({r['reason']})" for r in end_log)
 
 stage_now[0] = "2 접근(팔)"
 rr = reach_range(P0, P1)
@@ -785,7 +959,10 @@ for i in range(n_steps + 1):
 save_frame("4_weld_end")
 errs = np.array([r[2] for r in log]) if log else np.array([np.nan])
 covered = [r[1] for r in log]
-full = ok and s0 < 0.005 and s1 > L - 0.005
+full = ok and s0 < 0.005 and s1 > L - 0.005   # 탐색에서 찾은 구간을 끝까지 갔는지 (참고용. 성공 기준은 아래 실제 선 기준)
+TRUE_L = float(np.linalg.norm(TRUE_B - TRUE_A))
+cover = (min(max(covered), TRUE_L * 100.0) - max(min(covered), 0.0)) / 100.0 if log else 0.0   # 실제 용접선 위에서 용접한 길이 (m). 선 밖으로 나간 부분은 안 셈
+cover_ok = cover >= SUCCESS_COVER * TRUE_L - 1e-9
 os.makedirs(args.out, exist_ok=True)
 with open(os.path.join(args.out, f"{TAG}_weld.csv"), "w", newline="") as f:
     w = csv.writer(f)
@@ -794,8 +971,10 @@ with open(os.path.join(args.out, f"{TAG}_weld.csv"), "w", newline="") as f:
 text = (f"용접한 구간 {s0 * 100:.0f}~{done_s * 100:.0f}cm / {L * 100:.0f}cm (실제 선 기준 {min(covered):.1f}~{max(covered):.1f}cm), " if log else "한 스텝도 못 감, ") \
     + f"팁~실제 용접선 평균 {np.nanmean(errs):.1f} / 최대 {np.nanmax(errs):.1f}mm, 스텝 {len(log)}개" \
     + (f", 기울기 {min(r[4] for r in log):.0f}~{max(r[4] for r in log):.0f}°" if log else "") \
-    + (f" [{fail_note[0]}]" if fail_note else "") + ("" if full else " → 끝까지 못 감") + ("" if np.nanmax(errs) <= SUCCESS_MAX_MM else f" → 최대 오차 {SUCCESS_MAX_MM:.0f}mm 초과")
-rows.append(("4 용접", bool(full and np.nanmax(errs) <= SUCCESS_MAX_MM), text, state["t"] - t0))
+    + f", 실제 선 {TRUE_L * 100:.0f}cm 중 {cover * 100:.1f}cm ({cover / TRUE_L * 100:.1f}%)" \
+    + (f" [{fail_note[0]}]" if fail_note else "") + ("" if full else " → 찾은 구간을 끝까지 못 감") + ("" if cover_ok else f" → 실제 선의 {SUCCESS_COVER * 100:.0f}% 미만") + ("" if np.nanmax(errs) <= SUCCESS_MAX_MM else f" → 최대 오차 {SUCCESS_MAX_MM:.0f}mm 초과")
+rows.append(("4 용접", bool(cover_ok and np.nanmax(errs) <= SUCCESS_MAX_MM), text, state["t"] - t0))
 result["weld"] = {"reach_cm": [s0 * 100, s1 * 100], "done_cm": done_s * 100, "length_cm": L * 100, "err_mean_mm": float(np.nanmean(errs)),
-                  "err_max_mm": float(np.nanmax(errs)), "steps": len(log), "full": bool(full)}
+                  "err_max_mm": float(np.nanmax(errs)), "steps": len(log), "full": bool(full),
+                  "true_cover_cm": cover * 100, "true_cover_ratio": cover / TRUE_L, "true_range_cm": [min(covered), max(covered)] if log else None, "cover_ok": bool(cover_ok)}
 finish()
