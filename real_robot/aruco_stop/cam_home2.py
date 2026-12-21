@@ -30,5 +30,25 @@ m = ServosPosition(); m.duration = 1.5
 for i, p in ((21, p21), (22, p22)):
     if p is not None:
         s = ServoPosition(); s.id = i; s.position = max(0, min(1000, p)); m.position.append(s)
-pub.publish(m); time.sleep(2.0)
-print(f'[준비] 카메라 21번 {p21}, 22번 {p22 if p22 is not None else "그대로"} 로 이동/고정'); rclpy.shutdown()
+
+
+def read21():
+    c2 = n.create_client(GetBusServoState, '/ros_robot_controller/bus_servo/get_state')
+    if not c2.wait_for_service(timeout_sec=3.0):
+        return None
+    q = GetBusServoState.Request(); c = GetBusServoCmd(); c.id = 21; c.get_position = 1; q.cmd.append(c)
+    f = c2.call_async(q); rclpy.spin_until_future_complete(n, f, timeout_sec=1.0); r = f.result()
+    return int(r.state[0].position[-1]) if r and r.success and len(r.state) and len(r.state[0].position) else None
+
+
+# 한 번 보낸 명령이 서보에 안 닿아 팔이 접힌 채로 걷기를 시작한 적이 있음 (2026-12-21) -> 실제 위치를 보고 다시 보냄
+now = None
+for k in range(4):
+    pub.publish(m); time.sleep(2.0)
+    now = read21()
+    if now is not None and abs(now - p21) <= 40:
+        break
+    print(f'[준비] 카메라 21번이 {now} (목표 {p21}) -> 다시 보냄', flush=True)
+ok = now is not None and abs(now - p21) <= 40
+print(f'[준비] 카메라 21번 {p21}, 22번 {p22 if p22 is not None else "그대로"} 로 이동/고정' + ('' if ok else f'  [경고] 21번이 {now} 에 있음'))
+rclpy.shutdown()

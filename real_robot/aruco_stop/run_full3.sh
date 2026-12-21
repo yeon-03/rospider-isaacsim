@@ -40,7 +40,7 @@ kill -0 $CAM 2>/dev/null || { echo "[실패] 카메라 따라가기 멈춤:"; ta
 echo "[준비] 카메라 따라가기 OK (21번+22번, 22번 몫 $SPLIT)"
 
 cd ~/rl3p
-python3 -u deploy_safe.py --mode run --hold --exp $EXP --secs 300 --skip --max_idle_s 40 > $L/walk.log 2>&1 &
+python3 -u deploy_safe.py --mode run --hold --exp $EXP --secs 300 --skip --max_idle_s 40 $WALK_ARGS > $L/walk.log 2>&1 &   # WALK_ARGS: 보행 옵션 더하기 (예: --bat_start 0)
 WALK=$!
 echo "[준비] 일어서는 중... (배터리·온도 점검 포함)"
 for i in $(seq 1 80); do

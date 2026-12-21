@@ -6,7 +6,8 @@ import laser_kin as K
 
 io = K.IO("fold_arm", camera=False)
 io.send(0.4, [(24, 60)]); time.sleep(0.5)              # 레이저 끔
-io.send(2.5, [(21, 169), (22, 96)]); time.sleep(2.7)   # 접힌 자리: 토크를 풀어도 안 떨어짐
+# 20번(어깨)이 처져 있으면 21·22번이 끝까지 안 접힘 (12/21: 20번 297 에서 21번 202) -> 어깨도 같이 제자리로
+io.send(2.5, [(20, 481), (21, 169), (22, 96)]); time.sleep(2.7)   # 접힌 자리: 토크를 풀어도 안 떨어짐
 pos = {i: io.read(i) for i in (21, 22)}
 # 접힌 구역이면 됨: 21번은 접힌 자리에서 140~170 사이로 멈춤 (12/21 141 에서 멈춰 실패했음)
 if all(pos[i] and pos[i][0] is not None and pos[i][0] <= lim for i, lim in ((21, 200), (22, 130))):

@@ -11,7 +11,7 @@ case "$1" in
   walk) export SKIP_TRACK= ;;
   *)    sed -n 2,7p "$0"; exit 1 ;;
 esac
-if pgrep -f "run_re[c].sh|run_full[3].sh|weld_f[ua][a-z]*.sh|deploy_saf[e].py|tag_lin[e].py" >/dev/null; then echo "[최종] 이미 돌고 있음: 시작 안 함"; exit 1; fi
+if pgrep -f "run_full[3].sh|weld_f[ua][a-z]*.sh|deploy_saf[e].py|tag_lin[e].py" >/dev/null; then echo "[최종] 이미 돌고 있음: 시작 안 함"; exit 1; fi
 export DASH=1 ZT=0.30 TOL_YAW=3
 export LINE_ARGS="--scan 7 --scan_px 2 --sync19 --lead_cm 3 --pose19 --kick 4 --log"
 OLD=$(readlink $LAST)
