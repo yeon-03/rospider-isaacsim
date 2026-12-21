@@ -185,7 +185,7 @@ def run_ros():
 
     def cb_pos(m):
         for p in m.position:
-            if p.id == LASER_ID: S.set(laser=(p.position == LASER_ON), laser_t=time.time())
+            if p.id == LASER_ID: S.set(laser=(p.position < 45), laser_t=time.time())   # 레이저 다시 끼우면 ON 값이 바뀜 (33~36)
 
     def cb_temps(m):
         try:
