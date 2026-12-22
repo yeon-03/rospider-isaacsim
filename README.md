@@ -3,29 +3,23 @@
 용접 현장까지 직접 걸어가서, 스스로 자리를 맞추고 용접선을 따라가는 6족 보행 로봇입니다.
 실제 용접 대신 **레이저 포인터로 용접선을 긋는 것**으로 용접 동작을 보여 줍니다.
 
+<p align="center"><img src="docs/media/laser_real.gif" width="560" alt="레이저로 용접선 긋기"></p>
+
 - 한성대학교 기업연계 캡스톤 · **주식회사 로보시지** 과제
 - 팀 **SpiderX**: 강연경 · 김송연 · 김미송
 - 발표 영상: [로스파이더_발표영상.mp4](https://drive.google.com/file/d/1LhZDBvwPW0fz5sy_GhzFyZGHvn32lzHD/view)
 - 영상 자료 (강화학습 결과, 실물 시연, 대시보드 녹화): [Google Drive](https://drive.google.com/drive/folders/1Otf_2BXkrkk4LR_09wLDZ5LJxUTkRNha)
 
-## 미리보기
-
-| 계단을 넘어 판까지 걷기 | 레이저로 용접선 긋기 |
-|:---:|:---:|
-| ![실물 보행](docs/media/walk_real.gif) | ![레이저 긋기](docs/media/laser_real.gif) |
-
-| 강화학습 (계단) | 여러 대 동시 학습 | 직진 · 정지 · 회전 명령 |
-|:---:|:---:|:---:|
-| ![시뮬 계단](docs/media/sim_stairs.gif) | ![시뮬 병렬 학습](docs/media/sim_swarm.gif) | ![시뮬 명령](docs/media/sim_commands.gif) |
-
-![실시간 대시보드](docs/media/dashboard.jpg)
-<p align="center"><sub>시연 중 실시간 대시보드: 로봇 카메라(마커 인식), 뎁스, 코스 맵 위 위치, 판단 단계, 서보 온도</sub></p>
-
 ---
+
+## 왜 걷는 용접 로봇인가
+
+공장의 고정형 용접 로봇은 팔이 닿는 곳까지만 용접할 수 있습니다. 실제 현장에는 계단, 배관, 사람이 들어가기 힘든 좁은 공간이 있어서,
+로봇이 **직접 걸어가서 용접 위치를 찾는 것**이 필요합니다.
 
 ## 동작 흐름
 
-![동작 흐름](docs/media/flow_3d.gif)
+<p align="center"><img src="docs/media/flow_3d.gif" width="560" alt="동작 흐름"></p>
 
 ```
 걷기 (강화학습 보행)
@@ -37,16 +31,48 @@
   → 팔 접고 토크 풀기
 ```
 
-## 결과 (실물)
+## 1. 코스
 
-| 직접 만든 코스 (방지턱 · 배관 · 계단 · 용접판) | 카메라로 찾은 용접선 |
-|:---:|:---:|
-| ![코스](docs/media/course.jpg) | ![용접선 찾기](docs/media/seam_detect.jpg) |
+실제 공사 현장을 떠올려 방지턱, 배관(철근), 그레이팅 계단, ㄴ자 용접판을 직접 설계하고 만들었습니다.
+
+<p align="center"><img src="docs/media/course.jpg" width="560" alt="코스"></p>
+
+## 2. 보행: 시뮬레이션 강화학습 → 실물
+
+Isaac Sim에서 여러 대를 동시에 학습시키고, 계단 높이를 섞어 가며 다시 학습했습니다.
+박자는 박자신호기에 맡기고 강화학습은 보정만 하도록 나눈 구조로 계단을 오르고, 직진 · 정지 · 회전 명령을 따라갑니다.
+
+| 여러 대 동시 학습 | 계단 오르기 | 직진 · 정지 · 회전 |
+|:---:|:---:|:---:|
+| <img src="docs/media/sim_swarm.gif" width="260"> | <img src="docs/media/sim_stairs.gif" width="260"> | <img src="docs/media/sim_commands.gif" width="260"> |
+
+학습한 정책을 실물 로봇에 옮겨, 방지턱 · 배관 · 계단을 넘어 판까지 걸어갑니다.
+
+<p align="center"><img src="docs/media/walk_real.gif" width="560" alt="실물 보행"></p>
+
+## 3. 인식과 위치 보정
+
+팔에 달린 뎁스 카메라로 벽의 큰 아르코 마커(15 cm)를 보며 판 앞까지 접근하고,
+판의 작은 마커(3.5 cm)로 각도 · 좌우 · 거리를 맞춥니다. 그다음 레이저를 끈 채 용접선을 훑어 모서리 높이를 잽니다.
+
+<p align="center"><img src="docs/media/seam_detect.jpg" width="480" alt="용접선 찾기"></p>
+<p align="center"><sub>로봇 카메라로 본 작은 마커와 용접선 찾기 결과</sub></p>
+
+## 4. 레이저 용접
+
+위치가 맞으면 앉아서 다리 힘을 풀고, 그리퍼로 레이저 버튼을 눌러 용접선을 한 번에 긋습니다. 끝나면 팔을 접고 토크를 풉니다.
+
+## 5. 실시간 대시보드
+
+시연하는 동안 로봇 상태를 브라우저에서 실시간으로 봅니다. 로봇 카메라(마커 인식), 뎁스, 코스 맵 위 위치, 판단 단계, 서보 온도가 함께 표시됩니다.
+
+<p align="center"><img src="docs/media/dashboard.jpg" width="760" alt="실시간 대시보드"></p>
+
+## 결과 (실물)
 
 - 판 앞에서 시작: **4번 연속 성공** (2026-12-19)
 - 그은 선과 실제 모서리의 차이: 평균 -2.2 ~ +0.3 화소, 가장 벌어진 곳 6.4 화소 (1 화소 ≈ 1 mm)
 - 코스 처음부터 걷기 → 보정 → 긋기까지 전체 시연 성공 (2026-12-21)
-- 시연 중 상태는 웹 대시보드로 실시간 확인 (카메라 · 뎁스 · 마커 위치 · 판단 단계 · 서보 온도)
 
 ## 하드웨어
 
