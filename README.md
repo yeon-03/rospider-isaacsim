@@ -8,9 +8,24 @@
 - 발표 영상: [로스파이더_발표영상.mp4](https://drive.google.com/file/d/1LhZDBvwPW0fz5sy_GhzFyZGHvn32lzHD/view)
 - 영상 자료 (강화학습 결과, 실물 시연, 대시보드 녹화): [Google Drive](https://drive.google.com/drive/folders/1Otf_2BXkrkk4LR_09wLDZ5LJxUTkRNha)
 
+## 미리보기
+
+| 계단을 넘어 판까지 걷기 | 레이저로 용접선 긋기 |
+|:---:|:---:|
+| ![실물 보행](docs/media/walk_real.gif) | ![레이저 긋기](docs/media/laser_real.gif) |
+
+| 강화학습 (계단) | 여러 대 동시 학습 | 직진 · 정지 · 회전 명령 |
+|:---:|:---:|:---:|
+| ![시뮬 계단](docs/media/sim_stairs.gif) | ![시뮬 병렬 학습](docs/media/sim_swarm.gif) | ![시뮬 명령](docs/media/sim_commands.gif) |
+
+![실시간 대시보드](docs/media/dashboard.jpg)
+<p align="center"><sub>시연 중 실시간 대시보드: 로봇 카메라(마커 인식), 뎁스, 코스 맵 위 위치, 판단 단계, 서보 온도</sub></p>
+
 ---
 
 ## 동작 흐름
+
+![동작 흐름](docs/media/flow_3d.gif)
 
 ```
 걷기 (강화학습 보행)
@@ -23,6 +38,10 @@
 ```
 
 ## 결과 (실물)
+
+| 직접 만든 코스 (방지턱 · 배관 · 계단 · 용접판) | 카메라로 찾은 용접선 |
+|:---:|:---:|
+| ![코스](docs/media/course.jpg) | ![용접선 찾기](docs/media/seam_detect.jpg) |
 
 - 판 앞에서 시작: **4번 연속 성공** (2026-12-19)
 - 그은 선과 실제 모서리의 차이: 평균 -2.2 ~ +0.3 화소, 가장 벌어진 곳 6.4 화소 (1 화소 ≈ 1 mm)
