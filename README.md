@@ -1,53 +1,106 @@
-# rospider-isaacsim
+# RoSpider: 6족 이동형 용접 로봇
 
-Hiwonder RoSpider(6족 + 팔)가 걸어가서 용접선을 찾고 팔로 따라가는 동작을 Isaac Sim 5.1에서 구현하는 중이다.
-실제 용접은 아니고, 용접봉 끝이 용접선을 따라가는지만 본다.
+용접 현장까지 직접 걸어가서, 스스로 자리를 맞추고 용접선을 따라가는 6족 보행 로봇입니다.
+실제 용접 대신 **레이저 포인터로 용접선을 긋는 것**으로 용접 동작을 보여 줍니다.
 
-## 파일
+- 한성대학교 기업연계 캡스톤 · **주식회사 로보시지** 과제
+- 팀 **SpiderX**: 강연경 · 김송연 · 김미송
+- 발표 영상: [로스파이더_발표영상.mp4](https://drive.google.com/file/d/1LhZDBvwPW0fz5sy_GhzFyZGHvn32lzHD/view)
+- 영상 자료 (강화학습 결과, 실물 시연, 대시보드 녹화): [Google Drive](https://drive.google.com/drive/folders/1Otf_2BXkrkk4LR_09wLDZ5LJxUTkRNha)
 
-실행 전에 `source env_isaacsim51/bin/activate`. `--headless`나 headless 전용 스크립트는 앞에 `OMNI_KIT_ACCEPT_EULA=YES`를 붙인다.
+---
 
-| 파일 | 하는 일 | 실행 예시 |
-|---|---|---|
-| `rospider_urdf_ready/rospider_wasd.py` | WASD 걷기, 계단과 경사로 | `python rospider_urdf_ready/rospider_wasd.py rospider_urdf_ready/rospider/rospider.usd` |
-| `scripts/import_urdf.py` | `rospider.urdf` → `usd51/rospider.usd` (headless) | `python scripts/import_urdf.py` |
-| `scripts/camera_test.py` | 손목 카메라 부착, RGB/depth 저장 테스트 (headless) | `python scripts/camera_test.py` |
-| `scripts/capture_rgbd.py` | 손목 카메라 RGB + depth 한 프레임 저장 (headless) | `python scripts/capture_rgbd.py --weld --out out/capture_rgbd_weld` |
-| `scripts/weld_scene.py` | ㄴ자 판, 용접선, 용접봉 장면 | `python scripts/weld_scene.py --headless --seam-z 0.15` |
-| `scripts/check_ik_reach.py` | 팔이 용접선에 닿는지 계산 | `python scripts/check_ik_reach.py --heights 0.05 0.15 0.25` |
-| `scripts/pose_teach.py` | 걸으면서 팔 자세를 잡아 `out/poses.json`에 저장, 재생 | `python scripts/pose_teach.py --replay` |
-| `scripts/verify_depth_seam.py` | depth로 구한 용접선 위치를 실제 좌표와 비교 (headless) | `python scripts/verify_depth_seam.py --heights 0.15 --dists 0.8 --save` |
-| `scripts/auto_weld.py` | 탐색 → 걸어서 접근 → 재측정 → 용접 | `python scripts/auto_weld.py --headless --seam-z 0.15 --start-dist 1.0 --save` |
-| `scripts/auto_weld_batch.py` | `auto_weld.py`를 높이별로 반복 실행, 성공률 정리 | `python scripts/auto_weld_batch.py --heights 0.15 0.25 --runs 5` |
+## 동작 흐름
 
-`auto_weld.py`와 `verify_depth_seam.py`는 `out/poses.json`의 자세를 읽는다. 먼저 `pose_teach.py`로 만든다.
+```
+걷기 (강화학습 보행)
+  → 벽의 큰 아르코 마커를 보며 판 앞까지 접근
+  → 판의 작은 아르코 마커로 각도 · 좌우 · 거리 보정 (목표 30 cm)
+  → 앉고 다리 토크 풀기
+  → 레이저를 끈 채 용접선을 훑으며 모서리 높이 측정
+  → 레이저 켜고 한 번에 긋기
+  → 팔 접고 토크 풀기
+```
 
-## 실물 로봇
+## 결과 (실물)
 
-[real_robot/README.md](real_robot/README.md) — 젯슨에서 돌리는 코드. RL 보행(정책 3p)으로 용접판까지 걸어가 위치를 맞추고,
-그리퍼(24번)로 레이저 버튼을 눌러 용접선에 선을 긋는 방향으로 바꿨다 (실제 용접봉 대신 레이저).
-서보 ID, 카메라 부호, 레이저 켜는 값, 서보 노드 수정 내용과 아직 안 된 것(걷기, 직선 긋기)이 정리돼 있다.
+- 판 앞에서 시작: **4번 연속 성공** (2026-12-19)
+- 그은 선과 실제 모서리의 차이: 평균 -2.2 ~ +0.3 화소, 가장 벌어진 곳 6.4 화소 (1 화소 ≈ 1 mm)
+- 코스 처음부터 걷기 → 보정 → 긋기까지 전체 시연 성공 (2026-12-21)
+- 시연 중 상태는 웹 대시보드로 실시간 확인 (카메라 · 뎁스 · 마커 위치 · 판단 단계 · 서보 온도)
 
-## 지금 되는 것
+## 하드웨어
 
-- 걷기 (W/A/S/D), 계단과 경사로 오르기
-- 깊이 카메라 RGB/depth 저장
-- 용접선 높이 15cm, 25cm에서 시뮬 자동 용접
+| 항목 | 내용 |
+|---|---|
+| 로봇 | Hiwonder ROSpider (Jetson Orin Nano, Ubuntu 22.04, ROS2 Humble) |
+| 다리 | 18 자유도 (서보 1~18) |
+| 팔 | 5축 + 그리퍼 (서보 19~23, 그리퍼 24로 레이저 버튼을 누름) |
+| 카메라 | Aurora930 Pro 뎁스 카메라 (팔에 장착) |
+| 마커 | AprilTag 36h11, 벽 큰 마커 ID 2 (15 cm), 판 작은 마커 ID 1 (3.5 cm) |
 
-## 아직 안 되는 것
+## 폴더 구조
 
-- 위 시뮬 결과는 실물에서 확인하지 않았다. 실물 진행 상황은 [real_robot/README.md](real_robot/README.md).
-- 용접선은 빨간 선을 색으로만 찾는다.
-- 용접선 높이 5cm는 실패한다 (팔 도달 거리).
-- 반복 실행 안정성은 확인하지 않았다.
-- IMU가 없다. 몸 위치와 방향은 시뮬 값을 그대로 쓴다.
+| 폴더 | 내용 |
+|---|---|
+| [`real_robot/`](real_robot/README.md) | **실물 로봇 코드** (젯슨에서 실행) |
+| `real_robot/rl3p/` | 강화학습 보행 정책과 실행 코드 (`deploy_safe.py`) |
+| `real_robot/aruco_stop/` | 마커 인식, 접근, 위치 보정 |
+| `real_robot/laser/` | 레이저 켜기/끄기, 용접선 긋기, 팔 접기, 온도 감시, 최종 실행 `run_final.sh` |
+| `real_robot/dashboard/` | 시연용 웹 대시보드 (`http://<로봇 IP>:8765`) |
+| `scripts/` | Isaac Sim 5.1 시뮬레이션 (URDF 변환, 뎁스 카메라, 용접 장면, 자동 용접) |
+| `weld_demo/` | 시뮬레이션 용접 데모 |
+| `rospider_urdf_ready/` | 걷기용 URDF와 WASD 걷기 스크립트 |
+| [`GUIDE.md`](GUIDE.md) | Isaac Sim 설치와 걷기 확인 방법 |
 
-## 준비물
+## 실행 (실물)
 
-- Isaac Sim 5.1 (설치 방법은 GUIDE.md)
-- 메시: [hiwonder/ROSpider](https://github.com/hiwonder/ROSpider)의 `src/simulations/rospider_description/meshes`를 받아 `meshes/`에 둔다.
-- USD: 용량 때문에 레포에 없다. 걷기용 `rospider_urdf_ready/rospider/`는 따로 전달한다. `usd51/rospider.usd`는 `import_urdf.py`로 만든다.
+노트북과 로봇이 같은 와이파이에 있어야 합니다. 자세한 내용은 [real_robot/README.md](real_robot/README.md)에 있습니다.
 
-## 설치와 걷기 확인
+```bash
+# 노트북에서
+bash real_robot/demo.sh install   # 처음 한 번: 코드를 로봇에 올림
+bash real_robot/demo.sh           # 판 앞 30 cm에서 시작 (가장 안정적)
+bash real_robot/demo.sh walk      # 코스 처음부터 걷기
 
-[GUIDE.md](GUIDE.md)
+# 또는 로봇에 ssh로 들어가서
+bash ~/laser/run_final.sh         # 판 앞에서 시작
+bash ~/laser/run_final.sh walk    # 코스 처음부터
+```
+
+시작 전 확인할 것:
+- 배터리 11.4 V 이상 (`ros2 topic echo --once /ros_robot_controller/battery`)
+- 연달아 돌릴 때는 서보가 식은 뒤에 (다리 서보 35°C 아래)
+- 멈출 때는 **메인 전원**을 끕니다. Ctrl+C나 와이파이가 끊겨도 로봇은 계속 움직입니다.
+- 앉은 뒤에는 레이저가 켜지니 판을 들여다보지 않습니다.
+
+## 시뮬레이션 (Isaac Sim 5.1)
+
+```bash
+source env_isaacsim51/bin/activate
+python scripts/import_urdf.py                                   # URDF → USD
+python scripts/auto_weld.py --headless --seam-z 0.15 --save     # 탐색 → 접근 → 재측정 → 용접
+```
+
+| 파일 | 하는 일 |
+|---|---|
+| `scripts/import_urdf.py` | `rospider.urdf` → `usd51/rospider.usd` |
+| `scripts/camera_test.py`, `capture_rgbd.py` | 손목 카메라 RGB/depth 저장 |
+| `scripts/weld_scene.py` | ㄴ자 판, 용접선 장면 |
+| `scripts/verify_depth_seam.py` | depth로 찾은 용접선 위치 검증 |
+| `scripts/auto_weld.py`, `auto_weld_batch.py` | 자동 용접과 반복 실험 |
+| `scripts/obstacle_sweep.py` | 장애물 높이별 보행 실험 |
+| `rospider_urdf_ready/rospider_wasd.py` | WASD 걷기, 계단 · 경사로 |
+
+메시는 [hiwonder/ROSpider](https://github.com/hiwonder/ROSpider)의 `src/simulations/rospider_description/meshes`를 `meshes/`에 두고 사용합니다. USD 파일은 용량 때문에 저장소에 없습니다.
+
+## 한계와 다음 단계
+
+- 코스 처음부터 걷는 실행은 판 앞에서 시작하는 것보다 덜 안정적입니다 (마커를 놓치거나 서보 응답이 빠지는 경우).
+- 실제 용접 토치 대신 레이저 포인터를 씁니다.
+- 다음 단계: 모은 레이저 긋기 데이터로 VLA 학습, 위빙 · 원형 파이프 같은 다른 용접선, 실제 용접 토치 장착.
+
+## 관련 저장소
+
+- [cosmo0511/hiwonder-rospider](https://github.com/cosmo0511/hiwonder-rospider): 원래 보행 · 마커 코드
+- [hiwonder/ROSpider](https://github.com/hiwonder/ROSpider): 제조사 공식 저장소
